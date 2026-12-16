@@ -144,6 +144,12 @@ npm run bench -- --suite comps --games 100
 記録項目: 勝率、引き分け率、試合時間、全滅勝利比率、平均/最終占有率、点差、初回交戦時間、無行動時間、清掃重複率、逆転率、
 機体数別・マップ別勝率、AI処理時間。`--games` は seed 数で、陣営入替込みのため試合数はその2倍です。
 
+試合別CSVを任意の列で集計(勝率に95%信頼区間を付与):
+
+```bash
+npm run bench:report -- bench-results/<suite>-<日時>-games.csv --by annihilation,compA
+```
+
 計測済みの結果と所見は [docs/BALANCE_LOG.md](docs/BALANCE_LOG.md) にあります(標本数・条件つき。未計測の勝率は記載しません)。
 
 ## ディレクトリ構成

@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "headless": "tsx scripts/headless.ts",
     "bench": "tsx scripts/bench.ts",
-    "gen:maps": "tsx scripts/gen-maps.ts"
+    "gen:maps": "tsx scripts/gen-maps.ts",
+    "bench:report": "tsx scripts/bench-report.ts"
   },
   "dependencies": {
     "phaser": "^3.90.0",
