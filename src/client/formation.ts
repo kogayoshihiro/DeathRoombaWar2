@@ -7,7 +7,7 @@ import { WEAPONS, WEAPON_IDS } from '../data/weapons';
 import { STAT_KEYS, otherTeam, type TeamId, type UnitConfig, type Vec2 } from '../shared/types';
 import { teamCost, unitCost, validateInitialTarget, validateTeam } from '../shared/validation';
 import { gameMapFor } from '../simulation/gameMap';
-import { COLORS, WEAPON_GLYPH, drawMap, drawSpawns, h, toast } from './draw';
+import { COLORS, WEAPON_GLYPH, configSummary, drawMap, drawSpawns, h, toast } from './draw';
 import type { Session } from './session';
 
 const SAVE_KEY = 'roomba-arena.formations';
@@ -208,6 +208,7 @@ export function renderFormation(root: HTMLElement, session: Session): () => void
         h('div', {}, `ラウンド ${view.round} / 先取 ${cfg.roundsToWin}`),
         h('div', {}, h('span', { class: 'blue' }, `BLUE ${view.wins.BLUE}`), ' - ', h('span', { class: 'red' }, `${view.wins.RED} RED`), view.draws ? `  (引分 ${view.draws})` : ''),
         h('div', { class: 'muted' }, `相手 (${view.teamLabels[opp]}): ${view.ready[opp] ? '準備完了' : '編成中'}`),
+        h('div', { class: 'muted', style: { fontSize: '11px' } }, configSummary(cfg)),
       ),
       h('div', { class: 'panel col' },
         h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('b', {}, '予算'), h('span', { class: cost > cfg.budget ? 'red' : '' }, `${cost} / ${cfg.budget} pt`)),

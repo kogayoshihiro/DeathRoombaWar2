@@ -1,4 +1,4 @@
-import { createController, type TacticalAI } from '../ai';
+import { AI_PROFILES, createController, type TacticalAI } from '../ai';
 import { getMap } from '../data/maps';
 import { validateTeam, type ValidationResult } from '../shared/validation';
 import { TEAMS, type AiProfileId, type MatchConfig, type TeamId, type UnitConfig } from '../shared/types';
@@ -58,7 +58,7 @@ export class LocalSession implements Session {
       matchWinner: null,
       previousFormation: null,
       formations: {},
-      teamLabels: human ? { BLUE: 'あなた', RED: `CPU` } : { BLUE: `BLUE (${opts.ai.BLUE})`, RED: `RED (${opts.ai.RED})` },
+      teamLabels: human ? { BLUE: 'あなた', RED: `CPU (${AI_PROFILES[opts.ai.RED].label})` } : { BLUE: AI_PROFILES[opts.ai.BLUE].label, RED: AI_PROFILES[opts.ai.RED].label },
       status: '',
     };
     const self = this;
@@ -223,9 +223,6 @@ export class LocalSession implements Session {
     cancelAnimationFrame(this.raf);
     this.match.finishRound();
     this.sync();
-    if (this.kind === 'watch' && !this.match.state.finished) {
-      // 観戦は自動で次ラウンドへ(結果画面で止めたい場合は「次へ」を押さずに待つ)
-    }
   }
 
   fullSnapshot(): BattleSnapshot | null {

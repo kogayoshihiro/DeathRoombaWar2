@@ -2,7 +2,7 @@ import { getMap } from '../data/maps';
 import { DEFAULT_MATCH_CONFIG } from '../data/rules';
 import type { AiProfileId, MatchConfig, UnitConfig } from '../shared/types';
 import { renderBattle } from './battleView';
-import { h, toast } from './draw';
+import { configSummary, h, toast } from './draw';
 import { renderFormation } from './formation';
 import { LocalSession } from './localSession';
 import { renderLobby } from './lobby';
@@ -49,6 +49,7 @@ function waitScreen(): () => void {
         v.roomCode ? h('div', {}, 'ルームコード: ', h('b', { class: 'room-code', style: { fontSize: '24px', letterSpacing: '3px' } }, v.roomCode), h('span', { class: 'muted' }, '  (相手に伝えてください)')) : null,
         v.mapId ? h('div', { class: 'muted' }, getMap(v.mapId).description) : null,
         h('div', { class: 'muted' }, v.status),
+        v.round === 0 || v.roomCode ? h('div', { class: 'panel' }, h('b', {}, 'ルーム設定(開始後は固定)'), h('div', { class: 'muted' }, configSummary(v.config))) : null,
         h('div', {}, h('button', { onclick: leave }, 'ロビーへ戻る')),
       ),
     );

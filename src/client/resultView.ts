@@ -185,6 +185,7 @@ export function renderRoundResult(root: HTMLElement, session: Session, summary: 
       h('div', { class: 'panel' }, h('h3', {}, '占有率の推移'), timelineChart(summary, v.config.openingTimeSec, v.config.battleTimeSec)),
       h('div', { class: 'panel' },
         h('h3', {}, '機体別成績'),
+        h('div', { class: 'muted', style: { fontSize: '12px' } }, '奪取セル・清掃寄与は所有権の変更に寄与した量を示す分析値で、チーム得点(占有面積)とは別物です。'),
         h('table', {},
           h('tr', {}, ...['機体', '装備', '与ダメージ', '被ダメージ', '回復量', '撃破', '奪取セル', '清掃寄与', '生存時間'].map((x) => h('th', {}, x))),
           ...unitRows),

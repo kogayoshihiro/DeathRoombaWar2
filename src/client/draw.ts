@@ -142,3 +142,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<s
   for (const c of children) if (c !== null && c !== undefined) el.append(c);
   return el;
 }
+
+/** ルーム設定の要約(参加者が設定を確認できるように) */
+export function configSummary(c: import('../shared/types').MatchConfig): string {
+  const maps = c.mapSelection === 'randomAll' ? '全マップからランダム' : `${c.mapSelection === 'sequence' ? '指定順' : 'リストからランダム'}: ${c.mapList.join(', ')}`;
+  return `先取${c.roundsToWin}(最大${c.maxRounds}R) / 準備${c.prepTimeSec}s / 戦闘${c.battleTimeSec}s / 初期移動${c.openingTimeSec}s / 予算${c.budget}pt / ${c.minUnits}〜${c.maxUnits}機 / 全滅勝利${c.annihilationWin ? 'ON' : 'OFF'} / 累積${c.cumulativeWeightPct}%・終了時${100 - c.cumulativeWeightPct}% / ${maps}`;
+}
