@@ -1,0 +1,124 @@
+import type { TacticId, UnitConfig, WeaponId } from '../shared/types';
+
+// 編成テンプレート(ベンチマーク用の比較編成を兼ねる)。予算400pt以内。
+
+export interface FormationPreset {
+  id: string;
+  name: string;
+  description: string;
+  units: UnitConfig[];
+}
+
+type L = [number, number, number, number, number]; // speed, hp, attack, cleanRange, cleanRate
+
+function u(i: number, name: string, weapon: WeaponId, tactic: TacticId, l: L): UnitConfig {
+  return {
+    id: `u${i}`,
+    name,
+    weapon,
+    tactic,
+    stats: { speed: l[0], hp: l[1], attack: l[2], cleanRange: l[3], cleanRate: l[4] },
+    initialTarget: null,
+  };
+}
+
+function preset(id: string, name: string, description: string, list: [string, WeaponId, TacticId, L][]): FormationPreset {
+  return { id, name, description, units: list.map((x, i) => u(i, x[0], x[1], x[2], x[3])) };
+}
+
+export const PRESETS: FormationPreset[] = [
+  preset('balanced', '均衡型', '清掃機・射撃機・遊撃機のバランス型', [
+    ['AR-1', 'ar', 'auto', [3, 3, 2, 2, 2]],
+    ['AR-2', 'ar', 'escort', [3, 3, 2, 2, 2]],
+    ['Sweeper', 'none', 'clean', [3, 1, 1, 4, 4]],
+    ['SMG', 'smg', 'flank', [3, 2, 2, 2, 2]],
+    ['Mop', 'none', 'clean', [2, 1, 1, 2, 3]],
+  ]),
+  preset('all_cleaners', '全機清掃特化', '武装なしの清掃機6機', [
+    ['Clean-1', 'none', 'clean', [3, 1, 1, 3, 3]],
+    ['Clean-2', 'none', 'clean', [3, 1, 1, 3, 3]],
+    ['Clean-3', 'none', 'clean', [3, 1, 1, 3, 3]],
+    ['Clean-4', 'none', 'clean', [3, 1, 1, 3, 3]],
+    ['Clean-5', 'none', 'clean', [3, 1, 1, 3, 3]],
+    ['Clean-6', 'none', 'clean', [3, 1, 1, 3, 3]],
+  ]),
+  preset('fast_few', '高速少数型', '高速SMG機3機', [
+    ['Dash-1', 'smg', 'auto', [5, 3, 3, 4, 3]],
+    ['Dash-2', 'smg', 'flank', [5, 3, 3, 4, 3]],
+    ['Dash-3', 'smg', 'auto', [5, 3, 3, 4, 3]],
+  ]),
+  preset('swarm', '多数低コスト型', '低コスト機8機', [
+    ['Bit-1', 'none', 'clean', [2, 1, 1, 2, 1]],
+    ['Bit-2', 'none', 'clean', [2, 1, 1, 2, 1]],
+    ['Bit-3', 'none', 'clean', [2, 1, 1, 2, 1]],
+    ['Bit-4', 'none', 'clean', [2, 1, 1, 2, 1]],
+    ['Bit-5', 'none', 'clean', [2, 1, 1, 2, 1]],
+    ['Sting-1', 'smg', 'auto', [1, 1, 1, 1, 1]],
+    ['Sting-2', 'smg', 'escort', [1, 1, 1, 1, 1]],
+    ['Sting-3', 'smg', 'flank', [1, 1, 1, 1, 1]],
+  ]),
+  preset('heavy_few', '少数重装型', '高HP・高火力の3機', [
+    ['Tank-LMG', 'lmg', 'auto', [3, 5, 5, 2, 2]],
+    ['Tank-AR', 'ar', 'assault', [3, 5, 5, 2, 2]],
+    ['Tank-SG', 'sg', 'escort', [3, 5, 5, 2, 2]],
+  ]),
+  preset('all_attack', '全機攻撃特化', 'AR装備の攻撃機5機', [
+    ['Gun-1', 'ar', 'hunt', [2, 3, 3, 1, 1]],
+    ['Gun-2', 'ar', 'hunt', [2, 3, 3, 1, 1]],
+    ['Gun-3', 'ar', 'assault', [2, 3, 3, 1, 1]],
+    ['Gun-4', 'ar', 'assault', [2, 3, 3, 1, 1]],
+    ['Gun-5', 'ar', 'hunt', [2, 3, 3, 1, 1]],
+  ]),
+  preset('sr_camp', 'SR待ち', 'SR3機で射線を確保し、清掃機2機が床を取る', [
+    ['Snipe-1', 'sr', 'defend', [1, 3, 4, 1, 1]],
+    ['Snipe-2', 'sr', 'kite', [1, 3, 4, 1, 1]],
+    ['Snipe-3', 'sr', 'defend', [1, 3, 4, 1, 1]],
+    ['Clean-1', 'none', 'clean', [2, 1, 1, 3, 3]],
+    ['Clean-2', 'none', 'clean', [2, 1, 1, 3, 3]],
+  ]),
+  preset('fortress', '地雷・タレット防衛', 'タレットと地雷で清掃区域を守る', [
+    ['Turret-1', 'turret', 'defend', [1, 3, 3, 2, 2]],
+    ['Turret-2', 'turret', 'defend', [1, 3, 3, 2, 2]],
+    ['Mine-1', 'mine', 'defend', [2, 1, 3, 1, 1]],
+    ['Mine-2', 'mine', 'flank', [2, 1, 3, 1, 1]],
+    ['Clean', 'none', 'clean', [1, 1, 1, 3, 3]],
+  ]),
+  preset('sustain', '回復耐久', '回復機2機で前衛を支える', [
+    ['Medic-1', 'heal', 'support', [2, 3, 1, 1, 1]],
+    ['Medic-2', 'heal', 'support', [2, 3, 1, 1, 1]],
+    ['Guard-1', 'ar', 'auto', [1, 4, 2, 1, 1]],
+    ['Guard-2', 'ar', 'auto', [1, 4, 2, 1, 1]],
+    ['Heavy', 'lmg', 'defend', [1, 4, 1, 1, 1]],
+    ['Mop', 'none', 'clean', [1, 1, 1, 1, 1]],
+  ]),
+  preset('clean_escort', '清掃機＋護衛', '高性能清掃機2機を護衛3機が守る', [
+    ['Sweeper-1', 'none', 'clean', [3, 1, 1, 4, 4]],
+    ['Sweeper-2', 'none', 'clean', [3, 1, 1, 4, 4]],
+    ['Escort-1', 'ar', 'escort', [3, 3, 3, 1, 1]],
+    ['Escort-2', 'ar', 'escort', [3, 3, 3, 1, 1]],
+    ['Escort-3', 'sg', 'escort', [2, 3, 1, 1, 1]],
+  ]),
+  preset('drone_laser', '子機＋レーザー', '子機とレーザーで距離を保って削る', [
+    ['Drone-1', 'drone', 'support', [2, 2, 3, 1, 1]],
+    ['Drone-2', 'drone', 'kite', [2, 2, 3, 1, 1]],
+    ['Laser-1', 'laser', 'kite', [2, 2, 3, 1, 1]],
+    ['Laser-2', 'laser', 'auto', [2, 2, 3, 1, 1]],
+    ['Clean', 'none', 'clean', [2, 1, 1, 3, 3]],
+  ]),
+  preset('phase1', '基本4機(試作)', 'Phase1の固定編成: AR×2・ブレード・清掃機', [
+    ['AR-1', 'ar', 'auto', [2, 2, 1, 1, 1]],
+    ['AR-2', 'ar', 'auto', [2, 2, 1, 1, 1]],
+    ['Blade', 'blade', 'auto', [3, 2, 1, 1, 1]],
+    ['Cleaner', 'none', 'clean', [1, 1, 1, 2, 2]],
+  ]),
+];
+
+export function getPreset(id: string): FormationPreset {
+  const p = PRESETS.find((x) => x.id === id);
+  if (!p) throw new Error(`unknown preset: ${id}`);
+  return p;
+}
+
+export function clonePresetUnits(id: string): UnitConfig[] {
+  return getPreset(id).units.map((x) => ({ ...x, stats: { ...x.stats }, initialTarget: null }));
+}

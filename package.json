@@ -1,0 +1,31 @@
+{
+  "name": "roomba-arena",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ROOMBA ARENA (仮称) - 武装ロボット掃除機の2DトップダウンオートバトルPvP",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "server": "tsx src/server/main.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "headless": "tsx scripts/headless.ts",
+    "bench": "tsx scripts/bench.ts",
+    "gen:maps": "tsx scripts/gen-maps.ts"
+  },
+  "dependencies": {
+    "phaser": "^3.90.0",
+    "ws": "^8.23.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}
