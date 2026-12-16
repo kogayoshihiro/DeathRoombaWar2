@@ -73,6 +73,8 @@ export interface AiOptions {
   attackFilter?: (e: UnitState, world: TeamWorld) => boolean;
   /** 最寄り優先の単純AI(比較用) */
   naive?: boolean;
+  /** リスク項の全体倍率(調整用) */
+  riskScale?: number;
   /** 行動種別ごとの効用への加算(比較用AIの性格付け) */
   actionBias?: Partial<Record<ActionType, number>>;
   /** デバッグ情報を記録するか */
@@ -98,6 +100,7 @@ interface Memory {
   cleanPointTick: number;
   initialDone: boolean;
   forceEval: boolean;
+  strafeSide: number;
   debug: UnitDebug | null;
 }
 
@@ -123,6 +126,7 @@ const ROLE_BONUS: Record<Role, Partial<Record<ActionType, number>>> = {
   support: { heal: 1.3, deploy: 1.2, escort: 1.1 },
 };
 
+export const DEFAULT_RISK_SCALE = 1;
 const TEAM_PERIOD = 15; // 0.5秒(30Hz)
 const UNIT_PERIOD = 6; // 0.2秒
 const HORIZON = 8; // 評価の時間幅(秒)
@@ -166,6 +170,7 @@ export class TacticalAI implements TeamController {
       attackFilter: opts.attackFilter,
       naive: opts.naive,
       actionBias: opts.actionBias,
+      riskScale: opts.riskScale ?? DEFAULT_RISK_SCALE,
       debug: opts.debug ?? true,
     };
   }
@@ -217,6 +222,7 @@ export class TacticalAI implements TeamController {
         cleanPointTick: -999,
         initialDone: !u.initialTarget,
         forceEval: false,
+        strafeSide: 0,
         debug: null,
       };
       this.memory.set(u.id, m);
@@ -327,8 +333,16 @@ export class TacticalAI implements TeamController {
       const near = mine.filter((u) => w.metrics.get(u.id)!.armed && w.pathDist(u.id, e.x, e.y) < 420);
       if (near.length === 0) continue;
       const ttk = em.hp / Math.max(1, ourDps * 0.6);
-      let v = (em.value + (b.setup.annihilationWin && enemies.length === 1 ? WIN_VALUE * (1 - w.pWin) : 0)) / (1 + ttk);
-      v *= 1 + 0.3 * near.length;
+      // 味方への脅威(近くの味方を撃破し得る敵ほど優先)
+      let threat = 0;
+      for (const a of mine) {
+        if (this.memory.get(a.id)?.action?.type === 'attack' && !this.onOurSide(e)) continue;
+        if (dist(a, e) > em.range + em.speed * 2) continue;
+        threat += clamp(Math.pow((em.dps * HORIZON * 0.5) / Math.max(1, w.metrics.get(a.id)!.hp), 1.3), 0, 1) * w.metrics.get(a.id)!.value;
+      }
+      const meanD = near.reduce((s2, u) => s2 + w.pathDist(u.id, e.x, e.y), 0) / near.length;
+      let v = (em.value + threat + (b.setup.annihilationWin && enemies.length === 1 ? WIN_VALUE * (1 - w.pWin) : 0)) / (1 + ttk);
+      v *= (1 + 0.3 * near.length) / (1 + meanD / 300);
       if (v > bestFocus) {
         bestFocus = v;
         this.focusTarget = e.id;
@@ -402,7 +416,7 @@ export class TacticalAI implements TeamController {
     const tw = TACTIC_WEIGHTS[u.tactic];
     const rw = ROLE_BONUS[role];
     const mult = (t: ActionType) => (tw[t] ?? 1) * (rw[t] ?? 1);
-    const riskW = tw.risk ?? 1;
+    const riskW = (tw.risk ?? 1) * (this.opts.riskScale ?? 1);
     const H = Math.min(HORIZON, Math.max(0.5, w.remaining));
     const myDanger = w.dangerAt(u.x, u.y);
     const enemies = b.units.filter((e) => e.alive && e.team !== this.team);
@@ -489,9 +503,27 @@ export class TacticalAI implements TeamController {
         const totalDps = me.dps + alliedDps * 0.8;
         const ttk = em.hp / Math.max(0.1, totalDps);
         const fleeing = em.speed > me.speed * 1.1 && !em.armed ? 0.6 : 1;
-        const pKill = clamp((H - tEngage) / Math.max(0.2, ttk), 0, 1) * fleeing;
+        // 交戦地点の戦力比(ランチェスター的に dps×HP で比較)
+        const ratio = this.forceRatio(u, e, allies, enemies);
+        // 遠方の目標は移動・逃走で状況が変わるため割り引く
+        const chase = 1 / (1 + tEngage / (em.armed ? 3 : 1.8));
+        const pKill = clamp((H - tEngage) / Math.max(0.2, ttk), 0, 1) * fleeing * chase * clamp((ratio - 0.22) / 0.5, 0.05, 1);
         const terms = zeroTerms();
-        let elim = em.value;
+        // 敵が味方に与える脅威(撃破で防げる味方の損失)
+        let threat = 0;
+        for (const a of allies) {
+          const am = w.metrics.get(a.id);
+          if (!am || em.dps <= 0 || a.id === u.id) continue;
+          // 自ら交戦中の味方は「守る対象」に数えない(攻撃したから脅威に晒される循環を避ける)
+          // ただし自陣側へ攻め込んできた敵に対しては交戦中の味方も守る(相互支援)
+          const at = this.memory.get(a.id)?.action?.type;
+          const engaged = at === 'attack' || at === 'retreat';
+          if (engaged && !this.onOurSide(e)) continue;
+          const reach = em.range + em.speed * 2;
+          if (dist(a, e) > reach) continue;
+          threat += clamp(Math.pow((em.dps * H * 0.5) / Math.max(1, am.hp), 1.3), 0, 1) * am.value * (engaged ? 0.6 : 1);
+        }
+        let elim = em.value + threat;
         const enemyAlive = enemies.length;
         if (annihilation && enemyAlive === 1) elim += WIN_VALUE * (1 - w.pWin) + 300;
         else if (annihilation && enemyAlive === 2) elim += 0.15 * WIN_VALUE * (1 - w.pWin);
@@ -499,7 +531,9 @@ export class TacticalAI implements TeamController {
         // 敵の清掃を止める価値(清掃中の敵機)
         terms.expectedScoreSwing = Math.min(H, Math.max(0, H - tEngage)) * em.captureRate * w.cellValue * 0.35;
         if (alliedDps > 0 && em.hp / Math.max(0.1, alliedDps) < 1.2) terms.eliminationValue *= 0.35; // 過剰火力
-        if (this.focusTarget === e.id) terms.teamSupport = terms.eliminationValue * (role === 'assault' ? 0.5 : 0.25);
+        // 集中攻撃: チームの集中目標へ合流する価値。非集中目標を個別に狙うのは割り引く
+        if (this.focusTarget === e.id) terms.teamSupport = terms.eliminationValue * (role === 'assault' ? 0.8 : role === 'cleaner' ? 0.2 : 0.6);
+        else if (this.focusTarget && em.armed && role !== 'cleaner') terms.opportunityCost += terms.eliminationValue * 0.15;
         if (tw.flankBonus && !em.armed) terms.eliminationValue *= tw.flankBonus;
         // 敵の孤立度(地形・位置の優位)
         const support = enemies.filter((o) => o.id !== e.id && dist(o, e) < 140).length;
@@ -519,7 +553,8 @@ export class TacticalAI implements TeamController {
         // 装填中は危険
         if (u.weaponState.reloadTimer > 0) incoming *= 1.4;
         const exposure = Math.min(H, tEngage * 0.5 + Math.min(ttk, H));
-        terms.risk = pDeath(incoming, exposure) * survival * riskW;
+        const pdForce = clamp(1.4 * Math.pow(1 - ratio, 1.5), 0, 1) * (em.armed || ratio < 0.95 ? 1 : 0);
+        terms.risk = Math.max(pDeath(incoming, exposure), pdForce) * survival * riskW;
         terms.travelCost = tEngage * myCleanRateValue * 0.3;
         terms.opportunityCost = Math.min(H, exposure) * myCleanRateValue * 0.35;
         for (const k of ['eliminationValue', 'expectedScoreSwing', 'teamSupport', 'terrainAdvantage'] as const) terms[k] *= mult('attack');
@@ -528,7 +563,7 @@ export class TacticalAI implements TeamController {
           label: `攻撃 ${e.id}`,
           utility: sumTerms(terms),
           terms,
-          reason: `撃破確率${pKill.toFixed(2)}・TTK${ttk.toFixed(1)}s・被弾dps${incoming.toFixed(0)}`,
+          reason: `撃破確率${pKill.toFixed(2)}・TTK${ttk.toFixed(1)}s・被弾dps${incoming.toFixed(0)}・戦力比${ratio.toFixed(2)}`,
         });
       }
     }
@@ -539,7 +574,10 @@ export class TacticalAI implements TeamController {
       const pt = this.findSafePoint(u);
       if (pt) {
         const terms = zeroTerms();
-        const stay = pDeath(myDanger * (reloading ? 1.3 : 1), H * 0.6);
+        let stay = pDeath(myDanger * (reloading ? 1.3 : 1), H * 0.6);
+        // 局所的に劣勢なら味方へ合流(戦力比が低いほど留まる危険が大きい)
+        const here = this.forceRatio(u, u, allies, enemies);
+        if (me.armed && here < 0.4) stay = Math.max(stay, clamp(1.4 * Math.pow(1 - here, 1.5) - 0.3, 0, 1));
         const after = pDeath(w.dangerAt(pt.x, pt.y), H * 0.6) + pDeath(myDanger, dist(u, pt) / me.speed) * 0.5;
         terms.survivalValue = Math.max(0, stay - after) * survival * riskW * (me.armed ? 1 : 1.3);
         // 回復待ちだけで敗北しないよう、劣勢・終盤は退避の価値を下げる
@@ -646,6 +684,8 @@ export class TacticalAI implements TeamController {
     }
 
     if (this.opts.actionBias) for (const c of cands) c.utility += this.opts.actionBias[c.action.type] ?? 0;
+    // 同点付近の判断を seed で揺らす(完全対称な状況で特定陣営に偏らないため)。陣営ごとの独立乱数
+    for (const c of cands) if (c.action.type !== 'initial') c.utility += (this.rng!.next() - 0.5) * (Math.abs(c.utility) * 0.06 + 2);
     if (cands.length === 0) {
       mem.action = null;
       mem.label = '待機';
@@ -679,6 +719,51 @@ export class TacticalAI implements TeamController {
         evalTick: b.tick,
       };
     }
+  }
+
+  /** 自陣スポーン側(マップ中央より自陣寄り)にいるか */
+  private onOurSide(p: Vec2): boolean {
+    const sp = this.battle.setup.map.spawns;
+    const o = sp[this.team];
+    const t = sp[this.team === 'BLUE' ? 'RED' : 'BLUE'];
+    return dist(p, { x: o.x + o.w / 2, y: o.y + o.h / 2 }) < dist(p, { x: t.x + t.w / 2, y: t.y + t.h / 2 });
+  }
+
+  /** 目標付近の戦力比 ours/(ours+theirs)。味方は交戦に参加できる距離のもの、敵は目標周辺のもの */
+  forceRatio(u: UnitState, target: Vec2, allies: UnitState[], enemies: UnitState[]): number {
+    const w = this.world!;
+    const b = this.battle;
+    const R = 230;
+    let ours = 0;
+    for (const a of allies) {
+      const am = w.metrics.get(a.id);
+      if (!am || am.dps <= 0) continue;
+      const mem = this.memory.get(a.id);
+      const d = dist(a, target);
+      // 集中目標には周辺の武装機が合流する前提
+      const focus = target === (this.focusTarget ? b.unitById.get(this.focusTarget) : null) && d < 380;
+      const committed = focus || a.id === u.id || (mem?.action?.type === 'attack' && mem.action.targetId && dist(b.unitById.get(mem.action.targetId)!, target) < R);
+      if (!committed && d > R + am.range * 0.5) continue;
+      ours += am.dps * am.hp * (committed ? 1 : 0.35);
+    }
+    let theirs = 0;
+    const me = w.metrics.get(u.id);
+    for (const e of enemies) {
+      const em = w.metrics.get(e.id);
+      if (!em || em.dps <= 0) continue;
+      const d = dist(e, target);
+      if (d > R + em.range * 0.4) continue;
+      // 射程・速度で上回る相手はカイトで被弾を大きく減らせる
+      const kite = me && me.dps > 0 && me.range > em.range + 40 && me.speed >= em.speed * 1.05 ? 0.25 : 1;
+      theirs += em.dps * em.hp * kite;
+    }
+    for (const d of b.deployables) {
+      if (!d.alive || d.team === this.team || d.kind !== 'turret') continue;
+      const ow = WEAPONS[b.unitById.get(d.ownerId)!.weapon];
+      if (dist(d, target) > ow.deployRange) continue;
+      theirs += (ow.deployDamage / ow.deployFireInterval) * d.attackMul * 0.6 * (d.hpMilli / 1000);
+    }
+    return ours / (ours + theirs + 1e-6);
   }
 
   private sameAction(a: Action, b: Action): boolean {
@@ -716,6 +801,10 @@ export class TacticalAI implements TeamController {
         if (!Number.isFinite(d) || d > rad * 1.8) continue;
         let s = w.danger[ni] * 3 + d * 0.05;
         if (healer) s += dist(p, healer) * 0.04;
+        // 武装した味方の近くへ(合流)
+        let nearest = Infinity;
+        for (const a of b.units) if (a.alive && a.team === this.team && a.id !== u.id && w.metrics.get(a.id)?.armed) nearest = Math.min(nearest, dist(p, a));
+        if (Number.isFinite(nearest)) s += Math.max(0, nearest - 60) * 0.03;
         if (b.territory.owner[ni] === ownerOf(this.team)) s -= 4;
         if (s < bestS) {
           bestS = s;
@@ -854,6 +943,9 @@ export class TacticalAI implements TeamController {
           const threat = this.nearestEnemy(ally, 300);
           const ang = threat ? Math.atan2(ally.y - threat.y, ally.x - threat.x) : Math.atan2(u.y - ally.y, u.x - ally.x);
           goal = { x: ally.x + Math.cos(ang) * 60, y: ally.y + Math.sin(ang) * 60 };
+          // 射線が通らない位置なら味方へ向かう
+          if (!w.map.isStandable(goal.x, goal.y) || !w.map.lineOfSight(goal.x, goal.y, ally.x, ally.y) || (!w.map.lineOfSight(u.x, u.y, ally.x, ally.y) && dist(u, ally) < 140))
+            goal = { x: ally.x, y: ally.y };
           cmd.targetId = ally.id;
           if (b.hp(ally) >= b.maxHp(ally) - 1) mem.forceEval = true;
           break;
@@ -875,6 +967,26 @@ export class TacticalAI implements TeamController {
     let mv: Vec2 = { x: 0, y: 0 };
     if (direct) mv = direct;
     else if (goal) mv = this.follow(u, mem, goal, dangerW);
+    // 反射行動: 射程で劣る武装敵の接近にはカイト、非武装機は武装敵から離れる(初期移動・攻撃中は除く)
+    if (a?.type !== 'initial' && a?.type !== 'attack') {
+      for (const e of b.units) {
+        if (!e.alive || e.team === this.team) continue;
+        const em = w.metrics.get(e.id);
+        if (!em || !em.armed) continue;
+        const d = dist(u, e);
+        const shorter = em.range + 40 < me.range || (WEAPONS[e.weapon].kind === 'melee' && wd.kind !== 'melee');
+        const trigger = me.armed ? shorter && me.speed >= em.speed * 0.9 && d < em.range + 70 : d < em.range + 30 && WEAPONS[e.weapon].kind === 'melee';
+        if (trigger && w.map.lineOfSight(u.x, u.y, e.x, e.y)) {
+          const k = this.kiteDirection(u, e);
+          if (k) {
+            mv = k;
+            speedF = 1;
+            if (me.armed && !attackTarget) attackTarget = e.id;
+          }
+          break;
+        }
+      }
+    }
     // 局所回避(味方との分離)
     for (const o of b.units) {
       if (!o.alive || o.id === u.id) continue;
@@ -1057,25 +1169,48 @@ export class TacticalAI implements TeamController {
     const enemyShorter = em.range + 20 < me.range || WEAPONS[e.weapon].kind === 'melee';
     const reloading = u.weaponState.reloadTimer > 0;
     if ((d < pref - 35 && enemyShorter) || (reloading && d < em.range + 40)) {
-      // 後退(カイト)
-      const ax = (u.x - e.x) / Math.max(1, d);
-      const ay = (u.y - e.y) / Math.max(1, d);
-      const back = { x: u.x + ax * 70, y: u.y + ay * 70 };
-      const ni = w.nav.nearestWalkable(back.x, back.y, 3);
-      const p = ni >= 0 ? w.map.cellCenter(ni) : back;
-      if (w.map.sweepClear(u.x, u.y, p.x, p.y, u.radius - 1)) return { goal: null, direct: { x: ax, y: ay }, speedF: 1 };
+      const best = this.kiteDirection(u, e);
+      if (best) return { goal: null, direct: best, speedF: 1 };
       const sp = this.findSafePoint(u);
-      return { goal: sp ?? p, direct: null, speedF: 1 };
+      return { goal: sp, direct: null, speedF: 1 };
     }
     // 射程内: 清掃しながら横移動
     const cp = mem.cleanPoint && dist(mem.cleanPoint, e) < me.range * 0.95 ? mem.cleanPoint : null;
     if (cp) return { goal: cp, direct: null, speedF: this.cleanSpeedFactor(u, me) };
-    const side = (Math.floor(b.tick / 60) + u.index) % 2 === 0 ? 1 : -1;
+    if (!mem.strafeSide || b.tick % 60 === 0) mem.strafeSide = this.rng!.next() < 0.5 ? 1 : -1;
+    const side = mem.strafeSide;
     const px = (-(e.y - u.y) / d) * side;
     const py = ((e.x - u.x) / d) * side;
     const test = { x: u.x + px * 30, y: u.y + py * 30 };
     if (w.map.isStandable(test.x, test.y)) return { goal: null, direct: { x: px * 0.5, y: py * 0.5 }, speedF: 1 };
     return { goal: null, direct: { x: 0, y: 0 }, speedF: 1 };
+  }
+
+  /** 後退(カイト)方向: 敵から離れる方向のうち、開けていて追い詰められにくい方向 */
+  private kiteDirection(u: UnitState, e: Vec2): Vec2 | null {
+    const w = this.world!;
+    const d = dist(u, e);
+    {
+      const ax = (u.x - e.x) / Math.max(1, d);
+      const ay = (u.y - e.y) / Math.max(1, d);
+      let best: Vec2 | null = null;
+      let bestS = -Infinity;
+      for (let k = -3; k <= 3; k++) {
+        const ang = Math.atan2(ay, ax) + (k * Math.PI) / 7;
+        const dx = Math.cos(ang);
+        const dy = Math.sin(ang);
+        const p = { x: u.x + dx * 70, y: u.y + dy * 70 };
+        if (!w.map.isStandable(p.x, p.y) || !w.map.sweepClear(u.x, u.y, p.x, p.y, u.radius - 1)) continue;
+        const far = { x: u.x + dx * 160, y: u.y + dy * 160 };
+        const room = Math.min(90, w.map.distanceToSolid(p.x, p.y, 96)) / 90 + (w.map.isStandable(far.x, far.y) ? 0.6 : 0);
+        const sc = dx * ax + dy * ay + room * 0.9 - w.dangerAt(p.x, p.y) * 0.01;
+        if (sc > bestS) {
+          bestS = sc;
+          best = { x: dx, y: dy };
+        }
+      }
+      return best;
+    }
   }
 
   private nearestEnemy(p: Vec2, maxD: number): UnitState | null {
