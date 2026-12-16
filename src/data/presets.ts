@@ -1,4 +1,6 @@
-import type { TacticId, UnitConfig, WeaponId } from '../shared/types';
+import { STAT_KEYS, type TacticId, type UnitConfig, type WeaponId } from '../shared/types';
+import { COST_RULES, STAT_LEVEL_MIN, stepCost, upgradeCost } from './stats';
+import { WEAPONS } from './weapons';
 
 // 編成テンプレート(ベンチマーク用の比較編成を兼ねる)。予算400pt以内。
 
@@ -30,7 +32,7 @@ export const PRESETS: FormationPreset[] = [
   preset('balanced', '均衡型', '清掃機・射撃機・遊撃機のバランス型', [
     ['AR-1', 'ar', 'auto', [3, 3, 2, 2, 2]],
     ['AR-2', 'ar', 'escort', [3, 3, 2, 2, 2]],
-    ['Sweeper', 'none', 'clean', [3, 1, 1, 4, 4]],
+    ['Sweeper', 'none', 'clean', [3, 1, 1, 3, 3]],
     ['SMG', 'smg', 'flank', [3, 2, 2, 2, 2]],
     ['Mop', 'none', 'clean', [2, 1, 1, 2, 3]],
   ]),
@@ -43,9 +45,9 @@ export const PRESETS: FormationPreset[] = [
     ['Clean-6', 'none', 'clean', [3, 1, 1, 3, 3]],
   ]),
   preset('fast_few', '高速少数型', '高速SMG機3機', [
-    ['Dash-1', 'smg', 'auto', [5, 3, 3, 4, 3]],
-    ['Dash-2', 'smg', 'flank', [5, 3, 3, 4, 3]],
-    ['Dash-3', 'smg', 'auto', [5, 3, 3, 4, 3]],
+    ['Dash-1', 'smg', 'auto', [4, 3, 3, 4, 3]],
+    ['Dash-2', 'smg', 'flank', [4, 3, 3, 4, 3]],
+    ['Dash-3', 'smg', 'auto', [4, 3, 3, 4, 3]],
   ]),
   preset('swarm', '多数低コスト型', '低コスト機8機', [
     ['Bit-1', 'none', 'clean', [2, 1, 1, 2, 1]],
@@ -58,21 +60,21 @@ export const PRESETS: FormationPreset[] = [
     ['Sting-3', 'smg', 'flank', [1, 1, 1, 1, 1]],
   ]),
   preset('heavy_few', '少数重装型', '高HP・高火力の3機', [
-    ['Tank-LMG', 'lmg', 'auto', [3, 5, 5, 2, 2]],
-    ['Tank-AR', 'ar', 'assault', [3, 5, 5, 2, 2]],
-    ['Tank-SG', 'sg', 'escort', [3, 5, 5, 2, 2]],
+    ['Tank-LMG', 'lmg', 'auto', [3, 3, 3, 2, 2]],
+    ['Tank-AR', 'ar', 'assault', [3, 4, 4, 2, 2]],
+    ['Tank-SG', 'sg', 'escort', [3, 4, 4, 2, 2]],
   ]),
   preset('all_attack', '全機攻撃特化', 'AR装備の攻撃機5機', [
-    ['Gun-1', 'ar', 'hunt', [2, 3, 3, 1, 1]],
-    ['Gun-2', 'ar', 'hunt', [2, 3, 3, 1, 1]],
-    ['Gun-3', 'ar', 'assault', [2, 3, 3, 1, 1]],
+    ['Gun-1', 'ar', 'hunt', [2, 2, 2, 1, 1]],
+    ['Gun-2', 'ar', 'hunt', [2, 2, 2, 1, 1]],
+    ['Gun-3', 'ar', 'assault', [2, 2, 3, 1, 1]],
     ['Gun-4', 'ar', 'assault', [2, 3, 3, 1, 1]],
     ['Gun-5', 'ar', 'hunt', [2, 3, 3, 1, 1]],
   ]),
   preset('sr_camp', 'SR待ち', 'SR3機で射線を確保し、清掃機2機が床を取る', [
-    ['Snipe-1', 'sr', 'defend', [1, 3, 4, 1, 1]],
-    ['Snipe-2', 'sr', 'kite', [1, 3, 4, 1, 1]],
-    ['Snipe-3', 'sr', 'defend', [1, 3, 4, 1, 1]],
+    ['Snipe-1', 'sr', 'defend', [1, 3, 3, 1, 1]],
+    ['Snipe-2', 'sr', 'kite', [1, 3, 3, 1, 1]],
+    ['Snipe-3', 'sr', 'defend', [1, 3, 3, 1, 1]],
     ['Clean-1', 'none', 'clean', [2, 1, 1, 3, 3]],
     ['Clean-2', 'none', 'clean', [2, 1, 1, 3, 3]],
   ]),
@@ -84,16 +86,16 @@ export const PRESETS: FormationPreset[] = [
     ['Clean', 'none', 'clean', [1, 1, 1, 3, 3]],
   ]),
   preset('sustain', '回復耐久', '回復機2機で前衛を支える', [
-    ['Medic-1', 'heal', 'support', [2, 3, 1, 1, 1]],
+    ['Medic-1', 'heal', 'support', [2, 2, 1, 1, 1]],
     ['Medic-2', 'heal', 'support', [2, 3, 1, 1, 1]],
-    ['Guard-1', 'ar', 'auto', [1, 4, 2, 1, 1]],
-    ['Guard-2', 'ar', 'auto', [1, 4, 2, 1, 1]],
-    ['Heavy', 'lmg', 'defend', [1, 4, 1, 1, 1]],
+    ['Guard-1', 'ar', 'auto', [1, 3, 2, 1, 1]],
+    ['Guard-2', 'ar', 'auto', [1, 3, 2, 1, 1]],
+    ['Heavy', 'lmg', 'defend', [1, 3, 1, 1, 1]],
     ['Mop', 'none', 'clean', [1, 1, 1, 1, 1]],
   ]),
   preset('clean_escort', '清掃機＋護衛', '高性能清掃機2機を護衛3機が守る', [
-    ['Sweeper-1', 'none', 'clean', [3, 1, 1, 4, 4]],
-    ['Sweeper-2', 'none', 'clean', [3, 1, 1, 4, 4]],
+    ['Sweeper-1', 'none', 'clean', [3, 1, 1, 3, 3]],
+    ['Sweeper-2', 'none', 'clean', [3, 1, 1, 3, 3]],
     ['Escort-1', 'ar', 'escort', [3, 3, 3, 1, 1]],
     ['Escort-2', 'ar', 'escort', [3, 3, 3, 1, 1]],
     ['Escort-3', 'sg', 'escort', [2, 3, 1, 1, 1]],
@@ -112,6 +114,35 @@ export const PRESETS: FormationPreset[] = [
     ['Cleaner', 'none', 'clean', [1, 1, 1, 2, 2]],
   ]),
 ];
+
+const unitCostOf = (u: UnitConfig) => COST_RULES.baseUnitCost + upgradeCost(u.stats) + WEAPONS[u.weapon].cost;
+
+/**
+ * 予算超過の編成を、節約額が最大の1段階から順に下げて予算内に収める(強化費表の比較実験・プリセット再調整用)。
+ * 同額なら高いレベル、次に機体の並び順で選ぶ。
+ */
+export function fitToBudget(units: UnitConfig[], budget: number): UnitConfig[] {
+  const out = units.map((u) => ({ ...u, stats: { ...u.stats } }));
+  const total = () => out.reduce((a, u) => a + unitCostOf(u), 0);
+  while (total() > budget) {
+    let best: { i: number; k: (typeof STAT_KEYS)[number]; save: number; lv: number } | null = null;
+    out.forEach((u, i) => {
+      for (const k of STAT_KEYS) {
+        const lv = u.stats[k];
+        if (lv <= STAT_LEVEL_MIN) continue;
+        const save = stepCost(k, lv - 1);
+        if (!best || save > best.save || (save === best.save && lv > best.lv)) best = { i, k, save, lv };
+      }
+    });
+    if (!best) break;
+    const b = best as { i: number; k: (typeof STAT_KEYS)[number] };
+    out[b.i].stats[b.k]--;
+  }
+  return out;
+}
+
+// 比較実験用: ROOMBA_FIT_PRESETS=1 で強化費表の変更後もプリセットを予算400pt内に自動調整する
+if (typeof process !== 'undefined' && process.env?.ROOMBA_FIT_PRESETS) for (const p of PRESETS) p.units = fitToBudget(p.units, 400);
 
 export function getPreset(id: string): FormationPreset {
   const p = PRESETS.find((x) => x.id === id);

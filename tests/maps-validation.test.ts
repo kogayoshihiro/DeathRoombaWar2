@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { navFor } from '../src/ai/navigation';
 import { MAPS, MAP_IDS } from '../src/data/maps';
 import { PRESETS } from '../src/data/presets';
+import { stepCost } from '../src/data/stats';
 import { DEFAULT_MATCH_CONFIG } from '../src/data/rules';
 import { GameMap } from '../src/simulation/gameMap';
 import { teamCost, unitCost, validateInitialTarget, validateMatchConfig, validateTeam } from '../src/shared/validation';
@@ -82,9 +83,16 @@ describe('マップ', () => {
 describe('編成の検証', () => {
   const cfg = DEFAULT_MATCH_CONFIG;
   const map = MAPS.open_arena;
-  it('コスト計算: 基本35 + 強化5/段階 + 装備', () => {
+  it('コスト計算: 基本35 + 逓増する強化費 + 装備', () => {
     expect(unitCost(unit('a'))).toBe(35);
-    expect(unitCost(unit('a', 'ar', { hp: 3 }))).toBe(35 + 10 + 20);
+    // HP・攻撃: 5/10/20/30、その他: 5/5/10/10 (累計)
+    expect(unitCost(unit('a', 'ar', { hp: 3 }))).toBe(35 + 15 + 20);
+    expect(unitCost(unit('a', 'none', { hp: 5, attack: 5 }))).toBe(35 + 65 + 65);
+    expect(unitCost(unit('a', 'none', { speed: 5, cleanRange: 4, cleanRate: 2 }))).toBe(35 + 30 + 20 + 5);
+    // 最大強化(全Lv5)でも1機は予算内
+    expect(unitCost(unit('a', 'none', { speed: 5, hp: 5, attack: 5, cleanRange: 5, cleanRate: 5 }))).toBe(35 + 65 * 2 + 30 * 3);
+    expect(stepCost('hp', 4)).toBe(30);
+    expect(stepCost('speed', 1)).toBe(5);
   });
   it('全プリセットが予算・機体数内', () => {
     for (const p of PRESETS) {

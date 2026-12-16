@@ -2,7 +2,7 @@ import { navFor } from '../ai/navigation';
 import { getMap } from '../data/maps';
 import { PRESETS } from '../data/presets';
 import { TACTICS, TACTIC_IDS } from '../data/rules';
-import { STAT_DEFS, STAT_LEVEL_MAX, STAT_LEVEL_MIN, statValue } from '../data/stats';
+import { COST_RULES, STAT_DEFS, STAT_LEVEL_MAX, STAT_LEVEL_MIN, statValue, stepCost } from '../data/stats';
 import { WEAPONS, WEAPON_IDS } from '../data/weapons';
 import { STAT_KEYS, otherTeam, type TeamId, type UnitConfig, type Vec2 } from '../shared/types';
 import { teamCost, unitCost, validateInitialTarget, validateTeam } from '../shared/validation';
@@ -133,7 +133,7 @@ export function renderFormation(root: HTMLElement, session: Session): () => void
             changed();
           },
         },
-        `+ 機体を追加 (基本 35pt, ${units.length}/${cfg.maxUnits})`,
+        `+ 機体を追加 (基本 ${COST_RULES.baseUnitCost}pt, ${units.length}/${cfg.maxUnits})`,
       ),
     );
   }
@@ -147,9 +147,9 @@ export function renderFormation(root: HTMLElement, session: Session): () => void
         'div',
         { class: 'stat' },
         h('span', {}, d.label),
-        h('button', { disabled: lv <= STAT_LEVEL_MIN, title: '-5pt', onclick: (e: Event) => (e.stopPropagation(), (u.stats[k] = lv - 1), changed()) }, '−'),
+        h('button', { disabled: lv <= STAT_LEVEL_MIN, title: lv > STAT_LEVEL_MIN ? `-${stepCost(k, lv - 1)}pt` : '', onclick: (e: Event) => (e.stopPropagation(), (u.stats[k] = lv - 1), changed()) }, '−'),
         h('span', { style: { textAlign: 'center' } }, String(lv)),
-        h('button', { disabled: lv >= STAT_LEVEL_MAX, title: '+5pt', onclick: (e: Event) => (e.stopPropagation(), (u.stats[k] = lv + 1), changed()) }, '+'),
+        h('button', { disabled: lv >= STAT_LEVEL_MAX, title: lv < STAT_LEVEL_MAX ? `+${stepCost(k, lv)}pt` : '', onclick: (e: Event) => (e.stopPropagation(), (u.stats[k] = lv + 1), changed()) }, '+'),
         h('span', {}, h('span', { class: 'pips' }, '■'.repeat(lv) + '□'.repeat(STAT_LEVEL_MAX - lv)), ` ${fmt(statValue(k, lv))}${d.unit === 'x' ? 'x' : ' ' + d.unit}`),
       );
     });

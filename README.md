@@ -56,7 +56,8 @@ URL パラメータ:
 - 右: CPU対戦 / AI vs AI 観戦(各陣営のAIと編成テンプレートを選択可) / オンライン対戦(作成・参加)。
 
 ### 編成画面(準備時間中)
-- 左の機体カードで、名前・装備・戦術・5種の性能(各1〜5段階、1段階追加ごとに5pt)を編集します。
+- 左の機体カードで、名前・装備・戦術・5種の性能(各1〜5段階)を編集します。
+  強化費は段階が上がるほど高くなり、HP・攻撃は特に高価です(1段階ごとの費用は ± ボタンにマウスを重ねると表示)。
   戦術の「★」はその装備の推奨戦術です。「複製」「削除」「+ 機体を追加」で機体数を変更します。
 - 中央のマップ:
   - 機体アイコンをクリックすると選択。
@@ -127,6 +128,9 @@ npm run headless -- --map all --a clean_escort --b all_attack --games 100 --swap
 
 オプション: `--map <id|all>` `--a/--b <プリセット>` `--ai-a/--ai-b <tactical|cleanOnly|fightOnly|turtle|nearest>` `--games <seed数>` `--seed <開始seed>`
 `--swap`(陣営入替込み) `--annihilation on|off` `--cum <0-100>` `--time <秒>` `--out <file.csv|.json>`
+
+強化費表を変えて比較する場合は、環境変数 `ROOMBA_LEVEL_COSTS`(例: `'{"hp":[5,10,15,20]}'`)で上書きし、
+`ROOMBA_FIT_PRESETS=1` でプリセットを予算内に自動調整できます(実験用。通常プレイには影響しません)。
 
 一括比較(ワーカースレッドで並列実行。結果は `bench-results/<suite>-<日時>.{md,json}` と `-games.csv` / `-summary.csv`):
 
