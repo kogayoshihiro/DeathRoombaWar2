@@ -1,5 +1,6 @@
 import type Phaser from 'phaser';
 import { getMap } from '../data/maps';
+import { SUPPORT_ITEMS } from '../data/equipment';
 import { WEAPONS } from '../data/weapons';
 import { TEAMS, type TeamId } from '../shared/types';
 import { liveCumulativePoints, projectedScoreIfEndedNow } from '../simulation/scoring';
@@ -19,6 +20,17 @@ const ROLE_JP: Record<string, string> = {
 };
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
+
+/** 支援装備の使用目的(AIの作戦名) */
+export const TAG_JP: Record<string, string> = {
+  'smoke-push': '煙幕前進',
+  'smoke-cover': '煙幕援護',
+  'flash-breach': '閃光突入',
+  'flash-defense': '閃光防御',
+  'molotov-flush': '焼夷排除',
+  'molotov-deny': '焼夷妨害',
+  solo: '単独使用',
+};
 
 /**
  * 戦闘画面: 上部 HUD(DOM)、中央 Phaser、右に機体一覧/デバッグ。
@@ -95,6 +107,10 @@ export function renderBattle(root: HTMLElement, session: Session, onFinished: ()
     toggle('名前', 'names'),
     ...(session.debug ? [toggle('AI目的地', 'debug'), dangerSel] : []),
     h('button', { onclick: () => arena?.fit() }, '全体表示'),
+    h('span', { class: 'legend-gear', title: '支援装備の表示' },
+      h('span', { class: 'lg smoke' }), '煙幕(視界・射線を遮断) ',
+      h('span', { class: 'lg fire' }), '炎(輪郭の色の陣営の敵に継続ダメージ) ',
+      h('span', { class: 'lg blind' }, '✶'), '閃光で妨害中(撃てない)'),
     h('span', { class: 'muted', style: { fontSize: '11px' } }, 'ホイール: 拡大縮小 / ドラッグ: 移動 / クリック: 機体選択'),
   );
 
@@ -104,6 +120,7 @@ export function renderBattle(root: HTMLElement, session: Session, onFinished: ()
   let selected: string | null = null;
   let finishedTimer = 0;
   let sideDirty = true;
+  const feed: { time: string; text: string; team: TeamId | null }[] = [];
   const created = createArena(gameEl, map);
   game = created.game;
   void created.scene.then((s) => {
@@ -111,6 +128,17 @@ export function renderBattle(root: HTMLElement, session: Session, onFinished: ()
     s.debug = session.debug ?? null;
     s.onSelect = (id) => {
       selected = id;
+      sideDirty = true;
+    };
+    s.onSupportEvent = (ev) => {
+      const time = `${Math.floor(ev.tick / 30 / 60)}:${String(Math.floor((ev.tick / 30) % 60)).padStart(2, '0')}`;
+      const u = ev.actor ? last?.units.find((x) => x.id === ev.actor) : null;
+      const text =
+        ev.kind === 'flash'
+          ? `閃光炸裂: ${ev.blinded ?? 0}機を妨害`
+          : `${u ? u.name : ev.actor} ${SUPPORT_ITEMS[ev.item as 'smoke'].name}${ev.tag ? `(${TAG_JP[ev.tag] ?? ev.tag})` : ''}`;
+      feed.unshift({ time, text, team: u?.team ?? null });
+      if (feed.length > 6) feed.pop();
       sideDirty = true;
     };
     const full = session.fullSnapshot();
@@ -161,11 +189,16 @@ export function renderBattle(root: HTMLElement, session: Session, onFinished: ()
             h('td', { class: t === 'BLUE' ? 'blue' : 'red' }, u.alive ? '●' : '×'),
             h('td', {}, u.name),
             h('td', { class: 'muted' }, WEAPONS[u.weapon].name),
+            h('td', { class: 'muted', title: u.support !== 'none' ? `${SUPPORT_ITEMS[u.support].name} 残り${u.supportUses}回` : '' }, u.support !== 'none' ? `${SUPPORT_ITEMS[u.support].short}×${u.supportUses}` : ''),
             h('td', { style: { width: '60px' } }, h('div', { class: 'hpbar' }, h('div', { style: { width: `${f * 100}%`, background: f > 0.5 ? '#22c55e' : f > 0.25 ? '#eab308' : '#ef4444' } }))),
             h('td', { class: 'muted' }, u.alive ? (d ? d.action : '') : '撃破'),
           );
         });
     const parts: (HTMLElement | null)[] = [];
+    if (feed.length)
+      parts.push(
+        h('div', { class: 'gear-feed' }, h('b', {}, '支援装備'), ...feed.map((f) => h('div', { class: f.team === 'BLUE' ? 'blue' : f.team === 'RED' ? 'red' : 'muted' }, `${f.time} ${f.text}`))),
+      );
     for (const t of TEAMS) parts.push(h('div', { class: t === 'BLUE' ? 'blue' : 'red' }, h('b', {}, t)), h('table', {}, ...rows(t)));
     const sel = selected ? s.units.find((u) => u.id === selected) : null;
     if (sel) {

@@ -1,4 +1,5 @@
-import { STAT_KEYS, type TacticId, type UnitConfig, type WeaponId } from '../shared/types';
+import { supportCost } from './equipment';
+import { STAT_KEYS, type SupportId, type TacticId, type UnitConfig, type WeaponId } from '../shared/types';
 import { COST_RULES, STAT_LEVEL_MIN, stepCost, upgradeCost } from './stats';
 import { WEAPONS } from './weapons';
 
@@ -13,19 +14,21 @@ export interface FormationPreset {
 
 type L = [number, number, number, number, number]; // speed, hp, attack, cleanRange, cleanRate
 
-function u(i: number, name: string, weapon: WeaponId, tactic: TacticId, l: L): UnitConfig {
+function u(i: number, name: string, weapon: WeaponId, tactic: TacticId, l: L, support: SupportId = 'none'): UnitConfig {
   return {
     id: `u${i}`,
     name,
     weapon,
+    support,
+    module: 'none',
     tactic,
     stats: { speed: l[0], hp: l[1], attack: l[2], cleanRange: l[3], cleanRate: l[4] },
     initialTarget: null,
   };
 }
 
-function preset(id: string, name: string, description: string, list: [string, WeaponId, TacticId, L][]): FormationPreset {
-  return { id, name, description, units: list.map((x, i) => u(i, x[0], x[1], x[2], x[3])) };
+function preset(id: string, name: string, description: string, list: [string, WeaponId, TacticId, L, SupportId?][]): FormationPreset {
+  return { id, name, description, units: list.map((x, i) => u(i, x[0], x[1], x[2], x[3], x[4])) };
 }
 
 export const PRESETS: FormationPreset[] = [
@@ -107,6 +110,42 @@ export const PRESETS: FormationPreset[] = [
     ['Laser-2', 'laser', 'auto', [2, 2, 3, 1, 1]],
     ['Clean', 'none', 'clean', [2, 1, 1, 3, 3]],
   ]),
+  // ---- 支援装備を使う編成(Phase 6)
+  preset('smoke_push', '煙幕前進', '煙幕で長射程の射線を切り、短中射程機で距離を詰める', [
+    ['AR-S1', 'ar', 'assault', [3, 3, 2, 1, 1], 'smoke'],
+    ['AR-S2', 'ar', 'auto', [3, 3, 2, 1, 1], 'smoke'],
+    ['SMG', 'smg', 'assault', [4, 2, 2, 1, 1]],
+    ['Sweeper', 'none', 'clean', [3, 1, 1, 3, 3]],
+    ['Mop', 'none', 'clean', [2, 1, 1, 2, 3]],
+  ]),
+  preset('flash_breach', '閃光突入', '閃光で敵の光学センサーを妨害し、短射程機が一斉に突入する', [
+    ['SMG-F1', 'smg', 'assault', [3, 2, 2, 1, 1], 'flash'],
+    ['SG-F2', 'sg', 'assault', [3, 3, 2, 1, 1], 'flash'],
+    ['SMG', 'smg', 'hunt', [3, 2, 2, 1, 1]],
+    ['AR', 'ar', 'auto', [3, 2, 2, 1, 1]],
+    ['Sweeper', 'none', 'clean', [3, 1, 1, 3, 3]],
+  ]),
+  preset('molotov_siege', '焼夷排除', '炎で陣取る敵・清掃中の敵を追い出し、出てきた所を射撃する', [
+    ['AR-M1', 'ar', 'auto', [3, 3, 2, 1, 1], 'molotov'],
+    ['AR-M2', 'ar', 'hunt', [3, 2, 2, 1, 1], 'molotov'],
+    ['LMG', 'lmg', 'defend', [2, 3, 2, 1, 1]],
+    ['Sweeper', 'none', 'clean', [3, 1, 1, 3, 3]],
+    ['Mop', 'none', 'clean', [2, 1, 1, 2, 3]],
+  ]),
+  preset('support_unit', '支援専用機入り', '武装なしの支援専用機(煙幕・閃光)が清掃しながら味方を援護', [
+    ['Smoker', 'none', 'support', [3, 2, 1, 3, 2], 'smoke'],
+    ['Flasher', 'none', 'support', [3, 2, 1, 2, 2], 'flash'],
+    ['AR-1', 'ar', 'auto', [3, 3, 3, 1, 1]],
+    ['SMG', 'smg', 'assault', [3, 3, 2, 1, 1]],
+    ['Sweeper', 'none', 'clean', [3, 1, 1, 3, 3]],
+  ]),
+  preset('gear_spam', '全機装備', '全機が支援装備を持つ(過剰使用の検証用)。清掃機も煙幕を持つ', [
+    ['AR-S', 'ar', 'auto', [2, 2, 2, 1, 1], 'smoke'],
+    ['AR-F', 'ar', 'assault', [2, 2, 2, 1, 1], 'flash'],
+    ['SMG-F', 'smg', 'assault', [2, 2, 1, 1, 1], 'flash'],
+    ['SMG-M', 'smg', 'hunt', [2, 2, 1, 1, 1], 'molotov'],
+    ['Sweep-S', 'none', 'clean', [3, 1, 1, 3, 2], 'smoke'],
+  ]),
   preset('phase1', '基本4機(試作)', 'Phase1の固定編成: AR×2・ブレード・清掃機', [
     ['AR-1', 'ar', 'auto', [2, 2, 1, 1, 1]],
     ['AR-2', 'ar', 'auto', [2, 2, 1, 1, 1]],
@@ -115,7 +154,7 @@ export const PRESETS: FormationPreset[] = [
   ]),
 ];
 
-const unitCostOf = (u: UnitConfig) => COST_RULES.baseUnitCost + upgradeCost(u.stats) + WEAPONS[u.weapon].cost;
+const unitCostOf = (u: UnitConfig) => COST_RULES.baseUnitCost + upgradeCost(u.stats) + WEAPONS[u.weapon].cost + supportCost(u.support);
 
 /**
  * 予算超過の編成を、節約額が最大の1段階から順に下げて予算内に収める(強化費表の比較実験・プリセット再調整用)。

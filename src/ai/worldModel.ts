@@ -4,6 +4,8 @@ import type { Battle } from '../simulation/battle';
 import type { GameMap } from '../simulation/gameMap';
 import { projectedScoreIfEndedNow } from '../simulation/scoring';
 import { NavGrid, navFor } from './navigation';
+import { TeamPerception } from './perception';
+import { SUPPORT_ITEMS } from '../data/equipment';
 
 /** AIの粗い領域(得点予測・清掃区域分担用) */
 export interface Region {
@@ -42,8 +44,8 @@ export interface UnitMetrics {
 export const REGION_CELLS = 5;
 
 /**
- * 距離場は危険度を含まないため両陣営で同一。同じtickの計算結果を共有して負荷を半減する
- * (各陣営が参照するのは公開情報である機体位置のみ)。
+ * 距離場は危険度を含まないため両陣営で同一。同じtick・同じ位置の計算結果を共有して負荷を半減する
+ * (キーは機体IDと位置。敵の最終確認位置から計算した場の共有は、同じ位置なら結果も同じなので情報漏れにならない)。
  */
 const fieldCache = new WeakMap<Battle, { tick: number; fields: Map<string, Float32Array>; pool: Float32Array[] }>();
 function sharedField(b: Battle, nav: NavGrid, u: UnitState): Float32Array {
@@ -56,17 +58,19 @@ function sharedField(b: Battle, nav: NavGrid, u: UnitState): Float32Array {
     c.tick = b.tick;
     c.fields = new Map();
   }
-  let f = c.fields.get(u.id);
+  const key = `${u.id}@${Math.round(u.x)},${Math.round(u.y)}`;
+  let f = c.fields.get(key);
   if (!f) {
     f = nav.distanceField(u.x, u.y);
-    c.fields.set(u.id, f);
+    c.fields.set(key, f);
   }
   return f;
 }
 
 /**
  * 陣営視点の世界モデル。チーム戦術AIの周期(0.5秒)で更新する。
- * 参照するのは両陣営に公開された情報(位置・装備・占有状態・公開スコア)のみ。
+ * 敵の情報は知覚(TeamPerception)を通したもの(視界内の位置・最終確認位置)だけを使う。
+ * 味方の状態・占有状態・公開スコア・煙幕や炎の位置は公開情報として直接参照する。
  */
 export class TeamWorld {
   readonly team: TeamId;
@@ -95,9 +99,13 @@ export class TeamWorld {
   private shareHistory: { tick: number; own: number; enemy: number }[] = [];
   readonly ownOwner: number;
   readonly enemyOwner: number;
+  readonly perception: TeamPerception;
+  /** 知覚上の敵(最終確認位置の写し) */
+  enemies: UnitState[] = [];
 
-  constructor(battle: Battle, team: TeamId) {
+  constructor(battle: Battle, team: TeamId, shareInfo?: boolean, omniscient = false) {
     this.team = team;
+    this.perception = new TeamPerception(team, shareInfo, omniscient);
     this.enemy = otherTeam(team);
     this.map = battle.map;
     this.nav = navFor(battle.map);
@@ -213,20 +221,26 @@ export class TeamWorld {
     const scale = 250 + 1500 * this.remainingFrac(b);
     this.pWin = 1 / (1 + Math.exp(-this.leadPts / scale));
 
-    // 機体の指標・距離場
+    // 機体の指標・距離場(味方は実際の状態、敵は知覚上の状態)
+    this.perception.update(b);
+    this.enemies = this.perception.enemies();
+    this.fields.clear();
+    this.metrics.clear();
     for (const u of b.units) {
-      if (!u.alive) {
-        this.fields.delete(u.id);
-        this.metrics.delete(u.id);
-        continue;
-      }
+      if (!u.alive || u.team !== this.team) continue;
       this.metrics.set(u.id, this.unitMetrics(b, u));
       this.fields.set(u.id, sharedField(b, this.nav, u));
+    }
+    for (const e of this.enemies) {
+      this.metrics.set(e.id, this.unitMetrics(b, e));
+      this.fields.set(e.id, sharedField(b, this.nav, e));
     }
 
     // 危険度マップ(敵の射程と射線。2x2セル単位で射線判定して展開)
     this.danger.fill(0);
-    const enemies = b.units.filter((u) => u.alive && u.team === this.enemy);
+    const enemies = this.enemies;
+    const fires = b.effects.filter((e) => e.kind === 'fire' && e.team === this.enemy);
+    const fireDps = SUPPORT_ITEMS.molotov.dps ?? 0;
     for (let r = 0; r < m.rows; r += 2)
       for (let c = 0; c < m.cols; c += 2) {
         const x = (c + 1) * m.cellSize;
@@ -239,19 +253,21 @@ export class TeamWorld {
           const reach = em.range + 16;
           const approach = reach + em.speed * 1.2;
           if (dist > approach) continue;
-          const los = m.lineOfSight(e.x, e.y, x, y);
+          // 煙幕で射線が切れていれば撃たれない(視界は公開の煙幕位置から判断)
+          const los = b.canSee(e.x, e.y, x, y);
           let f = dist <= reach ? (los ? 1 : 0.3) : los ? 0.45 : 0.2;
           if (WEAPONS[e.weapon].kind === 'melee') f = dist <= reach + 20 ? 1 : 0.6 * (1 - (dist - reach) / (approach - reach + 1));
           d += em.dps * f;
         }
-        for (const dep of b.deployables) {
-          if (!dep.alive || dep.team !== this.enemy) continue;
+        for (const dep of this.perception.deployables.values()) {
           const w = WEAPONS[b.unitById.get(dep.ownerId)!.weapon];
           const dist = Math.hypot(dep.x - x, dep.y - y);
-          if (dep.kind === 'turret' && dist <= w.deployRange + 16 && m.lineOfSight(dep.x, dep.y, x, y))
+          if (dep.kind === 'turret' && dist <= w.deployRange + 16 && b.canSee(dep.x, dep.y, x, y))
             d += (w.deployDamage / w.deployFireInterval) * dep.attackMul * 0.6;
           else if (dep.kind === 'mine' && dist <= w.blastRadius + 16) d += 45;
         }
+        // 敵の炎上範囲(通過・滞在で継続ダメージ)
+        for (const f of fires) if (Math.hypot(f.x - x, f.y - y) <= f.radius + 18) d += fireDps * 3;
         for (let rr = r; rr < Math.min(m.rows, r + 2); rr++)
           for (let cc = c; cc < Math.min(m.cols, c + 2); cc++) {
             const i = rr * m.cols + cc;

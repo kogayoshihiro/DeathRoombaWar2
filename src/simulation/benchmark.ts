@@ -36,6 +36,37 @@ export interface GameRow {
   aiMsPerSecA: number;
   aiMsPerSecB: number;
   wallMs: number;
+  // 支援装備(A/B)
+  throwsA: number;
+  throwsB: number;
+  smokeA: number;
+  flashA: number;
+  molotovA: number;
+  smokeB: number;
+  flashB: number;
+  molotovB: number;
+  wastedA: number;
+  wastedB: number;
+  blindedA: number;
+  blindedB: number;
+  followA: number;
+  followB: number;
+  fireDmgA: number;
+  fireDmgB: number;
+  displacedA: number;
+  displacedB: number;
+  screenA: number;
+  screenB: number;
+  useSecA: number | null;
+  useSecB: number | null;
+  opsA: number;
+  opsB: number;
+  abortA: number;
+  abortB: number;
+  pushAdvA: number | null;
+  pushAdvB: number | null;
+  tagsA: string;
+  tagsB: string;
 }
 
 export interface MatchupSpec {
@@ -107,6 +138,36 @@ export function runGame(spec: MatchupSpec, seed: number, aIsBlue: boolean): Game
     aiMsPerSecA: m.aiMs[a] / Math.max(0.1, m.durationSec),
     aiMsPerSecB: m.aiMs[b] / Math.max(0.1, m.durationSec),
     wallMs: m.wallMs,
+    throwsA: m.support[a].throws,
+    throwsB: m.support[b].throws,
+    smokeA: m.support[a].smoke,
+    flashA: m.support[a].flash,
+    molotovA: m.support[a].molotov,
+    smokeB: m.support[b].smoke,
+    flashB: m.support[b].flash,
+    molotovB: m.support[b].molotov,
+    wastedA: m.support[a].wasted,
+    wastedB: m.support[b].wasted,
+    blindedA: m.support[a].blinded,
+    blindedB: m.support[b].blinded,
+    followA: m.support[a].followupDamage,
+    followB: m.support[b].followupDamage,
+    fireDmgA: m.support[a].fireDamage,
+    fireDmgB: m.support[b].fireDamage,
+    displacedA: m.support[a].displaced,
+    displacedB: m.support[b].displaced,
+    screenA: m.support[a].screenLineSec,
+    screenB: m.support[b].screenLineSec,
+    useSecA: m.support[a].meanUseSec,
+    useSecB: m.support[b].meanUseSec,
+    opsA: m.support[a].opsPlanned,
+    opsB: m.support[b].opsPlanned,
+    abortA: m.support[a].opsAborted,
+    abortB: m.support[b].opsAborted,
+    pushAdvA: m.support[a].pushAdvance,
+    pushAdvB: m.support[b].pushAdvance,
+    tagsA: m.support[a].tags,
+    tagsB: m.support[b].tags,
   };
 }
 

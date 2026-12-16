@@ -1,3 +1,4 @@
+import { MODULE_IDS, moduleCost, SUPPORT_IDS, supportCost } from '../data/equipment';
 import { MAPS } from '../data/maps';
 import { MATCH_CONFIG_LIMITS, TACTICS } from '../data/rules';
 import { COST_RULES, STAT_LEVEL_MAX, STAT_LEVEL_MIN, upgradeCost } from '../data/stats';
@@ -5,12 +6,15 @@ import { WEAPONS } from '../data/weapons';
 import { gameMapFor } from '../simulation/gameMap';
 import { otherTeam, STAT_KEYS, type MapDefinition, type MatchConfig, type TeamId, type UnitConfig } from './types';
 
-export function unitCost(u: Pick<UnitConfig, 'stats' | 'weapon'>): number {
+type CostFields = Pick<UnitConfig, 'stats' | 'weapon' | 'support' | 'module'>;
+
+/** 機体費 = 基本費 + 強化費 + メインウェポン + 支援装備 + 特殊モジュール */
+export function unitCost(u: CostFields): number {
   const w = WEAPONS[u.weapon];
-  return COST_RULES.baseUnitCost + upgradeCost(u.stats) + (w ? w.cost : 0);
+  return COST_RULES.baseUnitCost + upgradeCost(u.stats) + (w ? w.cost : 0) + supportCost(u.support) + moduleCost(u.module);
 }
 
-export function teamCost(units: Pick<UnitConfig, 'stats' | 'weapon'>[]): number {
+export function teamCost(units: CostFields[]): number {
   return units.reduce((s, u) => s + unitCost(u), 0);
 }
 
@@ -54,7 +58,9 @@ export function validateTeam(units: unknown, cfg: MatchConfig, map: MapDefinitio
         if (!Number.isInteger(v) || v < STAT_LEVEL_MIN || v > STAT_LEVEL_MAX)
           errors.push(`${label}: ${k} は ${STAT_LEVEL_MIN}〜${STAT_LEVEL_MAX} の整数です`);
       }
-    if (!(u.weapon in WEAPONS)) errors.push(`${label}: 装備が不正です`);
+    if (!(u.weapon in WEAPONS)) errors.push(`${label}: メインウェポンが不正です`);
+    if (u.support !== undefined && !SUPPORT_IDS.includes(u.support)) errors.push(`${label}: 支援装備が不正です`);
+    if (u.module !== undefined && !MODULE_IDS.includes(u.module)) errors.push(`${label}: 特殊モジュールが不正です`);
     if (!(u.tactic in TACTICS)) errors.push(`${label}: 戦術が不正です`);
     if (u.initialTarget != null) {
       if (!map) errors.push(`${label}: マップ未確定のため初期移動先を検証できません`);

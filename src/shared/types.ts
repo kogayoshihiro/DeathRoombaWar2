@@ -42,6 +42,12 @@ export type WeaponId =
   | 'turret'
   | 'mine';
 
+/** サブウェポン・支援装備スロット */
+export type SupportId = 'none' | 'smoke' | 'flash' | 'molotov';
+/** 特殊モジュールスロット */
+export type ModuleId = 'none';
+export type ThrownItem = Exclude<SupportId, 'none'>;
+
 export type TacticId =
   | 'auto'
   | 'clean'
@@ -53,7 +59,7 @@ export type TacticId =
   | 'support'
   | 'assault';
 
-export type AiProfileId = 'tactical' | 'cleanOnly' | 'fightOnly' | 'turtle' | 'nearest';
+export type AiProfileId = 'tactical' | 'tacticalSolo' | 'tacticalNoShare' | 'tacticalNoGear' | 'omniscient' | 'cleanOnly' | 'fightOnly' | 'turtle' | 'nearest';
 
 // ---------------------------------------------------------------- 編成(不変)
 
@@ -61,7 +67,12 @@ export interface UnitConfig {
   id: string;
   name: string;
   stats: StatLevels;
+  /** メインウェポン */
   weapon: WeaponId;
+  /** サブウェポン・支援装備(任意) */
+  support?: SupportId;
+  /** 特殊モジュール(任意) */
+  module?: ModuleId;
   tactic: TacticId;
   /** 冒頭の初期移動先(ワールド座標)。null/未指定ならAIが決める */
   initialTarget?: Vec2 | null;
@@ -215,7 +226,82 @@ export interface UnitState {
   levels: StatLevels;
   initialTarget: Vec2 | null;
   weaponState: WeaponState;
+  support: SupportId;
+  module: ModuleId;
+  supportState: SupportState;
+  /** 光学センサー妨害の残りtick */
+  blindTicks: number;
   stats: UnitStats;
+}
+
+export interface SupportState {
+  /** 残り使用回数 */
+  uses: number;
+  /** 再使用待ち(秒) */
+  cooldown: number;
+}
+
+/** 飛行中の投擲物 */
+export interface GrenadeState {
+  id: string;
+  item: ThrownItem;
+  team: TeamId;
+  ownerId: string;
+  x: number;
+  y: number;
+  /** 投擲開始点・着弾予定点(描画の放物線用) */
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+  /** 残り飛行距離 */
+  remaining: number;
+  /** 使用記録の番号(分析用) */
+  logIndex: number;
+}
+
+export type AreaEffectKind = 'smoke' | 'fire';
+
+/** 煙幕・炎上などの範囲効果 */
+export interface AreaEffectState {
+  id: string;
+  kind: AreaEffectKind;
+  team: TeamId;
+  ownerId: string;
+  x: number;
+  y: number;
+  /** 最大半径 */
+  radius: number;
+  /** 経過tick / 総tick */
+  age: number;
+  ttl: number;
+  logIndex: number;
+}
+
+/** 支援装備の使用記録(分析・検証用。シミュレーション結果には影響しない) */
+export interface SupportUseRecord {
+  tick: number;
+  item: ThrownItem;
+  team: TeamId;
+  ownerId: string;
+  /** AIが付けた使用目的(例: smoke-push) */
+  tag: string;
+  x: number;
+  y: number;
+  /** 着弾tick */
+  detonateTick: number | null;
+  /** フラッシュで妨害した敵機数 */
+  blinded: number;
+  /** 効果を受けた敵への味方の追撃ダメージ(妨害中・炎上範囲内) */
+  followupDamage: number;
+  /** モロトフの与ダメージ */
+  fireDamage: number;
+  /** 着弾時に範囲内にいた敵機 */
+  enemiesInside: number;
+  /** 着弾時に範囲内にいた敵が1.5秒後に範囲外へ出た数 */
+  displaced: number;
+  /** スモーク: 射程内の敵→味方の射線を遮った量(本・秒) */
+  screenLineSec: number;
 }
 
 export type DeployableKind = 'drone' | 'turret' | 'mine';
@@ -237,6 +323,8 @@ export interface DeployableState {
   armTimer: number;
   attackMul: number;
   facing: number;
+  /** 光学センサー妨害の残りtick */
+  blindTicks: number;
 }
 
 export interface ProjectileState {
@@ -265,6 +353,9 @@ export type BattleEventType =
   | 'explode'
   | 'capture'
   | 'reload'
+  | 'throw'
+  | 'detonate'
+  | 'blind'
   | 'end';
 
 export interface BattleEvent {
@@ -367,6 +458,7 @@ export interface MatchState {
 export type AbilityCommand =
   | { type: 'deploy'; kind: DeployableKind }
   | { type: 'reload' }
+  | { type: 'throw'; item: ThrownItem; x: number; y: number; tag?: string }
   | null;
 
 export interface UnitCommand {

@@ -196,7 +196,7 @@ export class OnlineSession implements Session {
 
   fullSnapshot(): BattleSnapshot | null {
     if (!this.latest || !this.owners) return null;
-    return { ...this.latest, cells: [...this.owners], full: true, explosions: [] };
+    return { ...this.latest, cells: [...this.owners], full: true, explosions: [], flashes: [] };
   }
 
   on(l: (ev: SessionEvent) => void): () => void {

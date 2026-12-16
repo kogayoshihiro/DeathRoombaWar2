@@ -1,4 +1,4 @@
-import { createControllers } from '../ai';
+import { createControllers, type TacticalAI } from '../ai';
 import type { BattleRules } from '../data/rules';
 import { getMap } from '../data/maps';
 import type { AiProfileId, BattleResult, TeamId, UnitConfig } from '../shared/types';
@@ -31,6 +31,60 @@ export interface HeadlessMetrics {
   aliveAtEnd: Record<TeamId, number>;
   aiMs: Record<TeamId, number>;
   wallMs: number;
+  support: Record<TeamId, SupportMetrics>;
+}
+
+/** 支援装備の使用と効果(陣営別) */
+export interface SupportMetrics {
+  throws: number;
+  smoke: number;
+  flash: number;
+  molotov: number;
+  /** 効果なし(閃光で誰も妨害せず/炎に敵が入らず/煙が射線を遮らず) */
+  wasted: number;
+  blinded: number;
+  followupDamage: number;
+  fireDamage: number;
+  displaced: number;
+  screenLineSec: number;
+  /** 平均使用時刻(秒) */
+  meanUseSec: number | null;
+  opsPlanned: number;
+  opsAborted: number;
+  /** 作戦の種類別の投擲数 "smoke-push:2|flash-breach:1" */
+  tags: string;
+  /** 煙幕前進: 展開後3秒で目標との平均距離が縮んだ量(作戦の平均) */
+  pushAdvance: number | null;
+}
+
+function supportMetrics(battle: Battle, team: TeamId, ai: TacticalAI): SupportMetrics {
+  const recs = battle.supportLog.filter((r) => r.team === team);
+  const tags = new Map<string, number>();
+  let wasted = 0;
+  for (const r of recs) {
+    tags.set(r.tag || 'manual', (tags.get(r.tag || 'manual') ?? 0) + 1);
+    const none = r.item === 'flash' ? r.blinded === 0 : r.item === 'molotov' ? r.fireDamage === 0 : r.screenLineSec === 0;
+    if (none && r.detonateTick !== null) wasted++;
+  }
+  const sum = (f: (r: (typeof recs)[number]) => number) => recs.reduce((s, r) => s + f(r), 0);
+  const pushes = ai.support.history.filter((o) => o.kind === 'smoke-push' && o.distAtExec !== null && o.distAfter !== null);
+  return {
+    throws: recs.length,
+    smoke: recs.filter((r) => r.item === 'smoke').length,
+    flash: recs.filter((r) => r.item === 'flash').length,
+    molotov: recs.filter((r) => r.item === 'molotov').length,
+    wasted,
+    blinded: sum((r) => r.blinded),
+    followupDamage: sum((r) => r.followupDamage),
+    fireDamage: sum((r) => r.fireDamage),
+    displaced: sum((r) => r.displaced),
+    screenLineSec: sum((r) => r.screenLineSec),
+    meanUseSec: recs.length ? sum((r) => r.tick) / recs.length / battle.tickRate : null,
+    opsPlanned: ai.support.stats.planned,
+    opsAborted: ai.support.stats.aborted,
+    tags: [...tags].map(([k, v]) => `${k}:${v}`).join('|'),
+    pushAdvance: pushes.length ? pushes.reduce((s, o) => s + (o.distAtExec! - o.distAfter!), 0) / pushes.length : null,
+  };
 }
 
 /** 描画なしで1試合を最後まで実行し、比較実験用の指標を返す */
@@ -98,6 +152,7 @@ export function runHeadless(o: HeadlessOptions): { battle: Battle; metrics: Head
       aliveAtEnd: { BLUE: battle.aliveCount('BLUE'), RED: battle.aliveCount('RED') },
       aiMs: { BLUE: ctrl.BLUE.cpuMs, RED: ctrl.RED.cpuMs },
       wallMs: performance.now() - t0,
+      support: { BLUE: supportMetrics(battle, 'BLUE', ctrl.BLUE), RED: supportMetrics(battle, 'RED', ctrl.RED) },
     },
   };
 }

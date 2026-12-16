@@ -1,16 +1,21 @@
+import { PERCEPTION, SUPPORT_ITEMS, supportDef } from '../data/equipment';
 import { DEFAULT_BATTLE_RULES, type BattleRules } from '../data/rules';
 import { statValue, UNIT_RADIUS } from '../data/stats';
 import { WEAPONS } from '../data/weapons';
 import {
+  type AreaEffectState,
   type BattleEvent,
   type BattleEventType,
   type BattleResult,
   type DeployableKind,
   type DeployableState,
+  type GrenadeState,
   type MapDefinition,
   type ProjectileState,
   type ScoreState,
+  type SupportUseRecord,
   type TeamConfig,
+  type ThrownItem,
   type TeamId,
   type UnitCommand,
   type UnitState,
@@ -89,6 +94,14 @@ export class Battle {
   explosions: { x: number; y: number; r: number }[] = [];
   /** 直近tickの近接攻撃(描画用) */
   slashes: { from: string; to: string }[] = [];
+  /** 飛行中の投擲物 */
+  grenades: GrenadeState[] = [];
+  /** 煙幕・炎上 */
+  effects: AreaEffectState[] = [];
+  /** 直近tickのフラッシュ炸裂(描画用) */
+  flashes: { x: number; y: number; r: number; team: TeamId }[] = [];
+  /** 支援装備の使用記録(分析用) */
+  readonly supportLog: SupportUseRecord[] = [];
 
   private readonly order: number[];
   private readonly unitRng = new Map<string, Rng>();
@@ -97,6 +110,13 @@ export class Battle {
   private readonly pendingUnit: Pending[] = [];
   private readonly pendingDep = new Map<string, Pending>();
   private lastCommands: Record<TeamId, Map<string, UnitCommand>> = { BLUE: new Map(), RED: new Map() };
+  private readonly itemCounter = new Map<string, number>();
+  /** 妨害中の機体 → 原因のフラッシュ記録 */
+  private readonly blindBy = new Map<string, number>();
+  /** 前tickに炎上範囲内にいた機体 → 原因のモロトフ記録 */
+  private burningBy = new Map<string, number>();
+  /** 着弾時に炎上範囲内にいた敵機(排除判定用) */
+  private readonly fireInside = new Map<number, string[]>();
 
   constructor(setup: BattleSetup) {
     this.setup = setup;
@@ -118,6 +138,7 @@ export class Battle {
       cfg.units.forEach((uc, index) => {
         const slot = this.map.spawnSlots[team][index % this.map.spawnSlots[team].length];
         const w = WEAPONS[uc.weapon];
+        const sup = supportDef(uc.support);
         const maxHp = milli(statValue('hp', uc.stats.hp));
         const id = `${team === 'BLUE' ? 'B' : 'R'}${index}`;
         const u: UnitState = {
@@ -152,6 +173,10 @@ export class Battle {
             deployTimer: 0,
             beamTargetId: null,
           },
+          support: sup ? sup.id : 'none',
+          module: uc.module ?? 'none',
+          supportState: { uses: sup ? sup.uses : 0, cooldown: 0 },
+          blindTicks: 0,
           stats: {
             damageDealt: 0,
             damageTaken: 0,
@@ -206,6 +231,50 @@ export class Battle {
   lastCommandFor(u: UnitState): UnitCommand | undefined {
     return this.lastCommands[u.team].get(u.id);
   }
+  /** 煙幕の現在半径(展開中は小さい) */
+  effectRadius(e: AreaEffectState): number {
+    if (e.kind !== 'smoke') return e.radius;
+    const bloom = Math.max(1, Math.round((SUPPORT_ITEMS.smoke.bloomTime ?? 0.5) * this.tickRate));
+    return e.radius * Math.min(1, 0.35 + (0.65 * e.age) / bloom);
+  }
+
+  /** 線分が煙幕を通るか(至近距離は見える) */
+  smokeBlocks(ax: number, ay: number, bx: number, by: number): boolean {
+    if (this.effects.length === 0) return false;
+    const sx = bx - ax;
+    const sy = by - ay;
+    const l2 = sx * sx + sy * sy;
+    if (l2 <= PERCEPTION.smokeCloseRange * PERCEPTION.smokeCloseRange) return false;
+    for (const e of this.effects) {
+      if (e.kind !== 'smoke') continue;
+      const r = this.effectRadius(e);
+      const t = Math.max(0, Math.min(1, ((e.x - ax) * sx + (e.y - ay) * sy) / l2));
+      const dx = ax + sx * t - e.x;
+      const dy = ay + sy * t - e.y;
+      if (dx * dx + dy * dy < r * r) return true;
+    }
+    return false;
+  }
+
+  /** 視線が通るか(壁と煙幕)。距離は見ない */
+  canSee(ax: number, ay: number, bx: number, by: number): boolean {
+    return this.map.lineOfSight(ax, ay, bx, by) && !this.smokeBlocks(ax, ay, bx, by);
+  }
+
+  /** 機体の視界(光学センサー妨害中は短い) */
+  visionRangeOf(u: { blindTicks: number }): number {
+    return u.blindTicks > 0 ? SUPPORT_ITEMS.flash.blindVision ?? 40 : PERCEPTION.visionRange;
+  }
+
+  /** 機体から点が見えるか(視界距離・壁・煙幕・妨害) */
+  unitCanSee(u: { x: number; y: number; blindTicks: number }, x: number, y: number): boolean {
+    const r = this.visionRangeOf(u);
+    const dx = x - u.x;
+    const dy = y - u.y;
+    if (dx * dx + dy * dy > r * r) return false;
+    return this.canSee(u.x, u.y, x, y);
+  }
+
   aiSeed(team: TeamId): number {
     return deriveSeed(this.setup.seed, 'ai', team);
   }
@@ -234,6 +303,7 @@ export class Battle {
     this.beams = [];
     this.explosions = [];
     this.slashes = [];
+    this.flashes = [];
     const wasOpening = this.tick < this.openingTicks;
 
     // 2. 移動・衝突
@@ -359,9 +429,17 @@ export class Battle {
     return null;
   }
 
-  private addDamage(targetId: string, amountMilli: number, sourceUnitId: string): void {
+  private addDamage(targetId: string, amountMilli: number, sourceUnitId: string, isFire = false): void {
     if (amountMilli <= 0) return;
     const u = this.unitById.get(targetId);
+    if (u && !isFire) {
+      // 支援装備の効果を受けた敵への追撃(分析用)
+      const src = this.unitById.get(sourceUnitId);
+      const bi = this.blindBy.get(targetId);
+      if (bi !== undefined && u.blindTicks > 0 && src && this.supportLog[bi].team === src.team) this.supportLog[bi].followupDamage += amountMilli / 1000;
+      const fi = this.burningBy.get(targetId);
+      if (fi !== undefined && src && this.supportLog[fi].team === src.team) this.supportLog[fi].followupDamage += amountMilli / 1000;
+    }
     let p: Pending | undefined;
     if (u) p = this.pendingUnit[this.units.indexOf(u)];
     else {
@@ -425,6 +503,8 @@ export class Battle {
       ws.beamTargetId = null;
       if (ws.cooldown > 0) ws.cooldown = Math.max(0, ws.cooldown - dt);
       if (ws.abilityCooldown > 0) ws.abilityCooldown = Math.max(0, ws.abilityCooldown - dt);
+      if (u.supportState.cooldown > 0) u.supportState.cooldown = Math.max(0, u.supportState.cooldown - dt);
+      if (u.blindTicks > 0 && --u.blindTicks === 0) this.blindBy.delete(u.id);
       if (ws.reloadTimer > 0) {
         ws.reloadTimer -= dt;
         if (ws.reloadTimer <= 1e-9) {
@@ -443,6 +523,7 @@ export class Battle {
         continue;
       }
       const ab = cmd?.ability ?? null;
+      if (ab?.type === 'throw') this.tryThrow(u, ab.item, ab.x, ab.y, ab.tag ?? '');
       if (ab?.type === 'reload' && ws.reloadTimer <= 0 && ws.ammo < w.magazine && (w.kind === 'gun' || w.kind === 'beam' || w.kind === 'heal')) {
         ws.reloadTimer = w.reloadTime;
       }
@@ -467,7 +548,7 @@ export class Battle {
       if (w.kind === 'heal') {
         if (tgt.team !== u.team || !tgt.isUnit || tid === u.id) continue;
         if (dist > w.range || ws.ammo <= 0) continue;
-        if (!this.map.lineOfSight(u.x, u.y, tgt.x, tgt.y)) continue;
+        if (!this.unitCanSee(u, tgt.x, tgt.y)) continue;
         const t = this.unitById.get(tid)!;
         if (t.hpMilli >= t.maxHpMilli) continue;
         const amt = milli(w.damage * dt * (0.5 + 0.5 * u.attackMul));
@@ -484,7 +565,7 @@ export class Battle {
       switch (w.kind) {
         case 'melee': {
           if (ws.cooldown > 0 || dist > w.range + (tgt.radius - UNIT_RADIUS)) break;
-          if (!this.map.lineOfSight(u.x, u.y, tgt.x, tgt.y)) break;
+          if (!this.unitCanSee(u, tgt.x, tgt.y)) break;
           ws.cooldown += w.fireInterval;
           u.facing = Math.atan2(dy, dx);
           this.addDamage(tid, milli(w.damage * mul), u.id);
@@ -494,7 +575,7 @@ export class Battle {
         }
         case 'gun': {
           if (ws.cooldown > 0 || ws.ammo <= 0 || dist > w.range + tgt.radius) break;
-          if (!this.map.lineOfSight(u.x, u.y, tgt.x, tgt.y)) break;
+          if (!this.unitCanSee(u, tgt.x, tgt.y)) break;
           const rng = this.unitRng.get(u.id)!;
           // 単純な線形予測で偏差射撃
           const tFlight = dist / w.projectileSpeed;
@@ -516,7 +597,7 @@ export class Battle {
         }
         case 'beam': {
           if (ws.ammo <= 0 || dist > w.range + tgt.radius) break;
-          if (!this.map.lineOfSight(u.x, u.y, tgt.x, tgt.y)) break;
+          if (!this.unitCanSee(u, tgt.x, tgt.y)) break;
           u.facing = Math.atan2(dy, dx);
           this.addDamage(tid, milli(w.damage * dt * mul), u.id);
           ws.ammo--;
@@ -537,6 +618,7 @@ export class Battle {
       const w = WEAPONS[owner.weapon];
       d.ttl--;
       if (d.cooldown > 0) d.cooldown = Math.max(0, d.cooldown - dt);
+      if (d.blindTicks > 0) d.blindTicks--;
       if (d.kind === 'mine') {
         if (!d.armed) {
           d.armTimer -= dt;
@@ -599,7 +681,7 @@ export class Battle {
       }
       if (best && d.cooldown <= 0) {
         const dist = Math.hypot(best.x - d.x, best.y - d.y);
-        if (dist <= w.deployRange + best.radius && this.map.lineOfSight(d.x, d.y, best.x, best.y)) {
+        if (dist <= w.deployRange + best.radius && this.unitCanSee(d, best.x, best.y)) {
           const rng = this.unitRng.get(owner.id)!;
           const ang = Math.atan2(best.y - d.y, best.x - d.x) + (rng.next() * 2 - 1) * 0.06;
           d.facing = ang;
@@ -656,6 +738,226 @@ export class Battle {
       if (p.rangeLeft > 0.5) keep.push(p);
     }
     this.projectiles = keep;
+
+    this.updateGrenades();
+    this.updateEffects();
+  }
+
+  // ------------------------------------------------------------------ 支援装備
+
+  private nextItemId(ownerId: string, prefix: string): string {
+    const k = `${ownerId}~${prefix}`;
+    const n = (this.itemCounter.get(k) ?? 0) + 1;
+    this.itemCounter.set(k, n);
+    return `${ownerId}~${prefix}${n}`;
+  }
+
+  /** 投擲(使用回数・クールダウン・射程・妨害を検証) */
+  private tryThrow(u: UnitState, item: ThrownItem, x: number, y: number, tag: string): boolean {
+    const def = supportDef(u.support);
+    if (!def || def.id !== item) return false;
+    const ss = u.supportState;
+    if (ss.uses <= 0 || ss.cooldown > 0 || u.blindTicks > 0 || u.weaponState.deployTimer > 0) return false;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    let dx = x - u.x;
+    let dy = y - u.y;
+    let d = Math.hypot(dx, dy);
+    if (d > def.throwRange) {
+      dx *= def.throwRange / d;
+      dy *= def.throwRange / d;
+      d = def.throwRange;
+    }
+    const tx = Math.max(4, Math.min(this.map.width - 4, u.x + dx));
+    const ty = Math.max(4, Math.min(this.map.height - 4, u.y + dy));
+    ss.uses--;
+    ss.cooldown = def.cooldown;
+    u.weaponState.cooldown = Math.max(u.weaponState.cooldown, def.throwTime);
+    if (d > 1) u.facing = Math.atan2(dy, dx);
+    const logIndex = this.supportLog.length;
+    this.supportLog.push({
+      tick: this.tick,
+      item,
+      team: u.team,
+      ownerId: u.id,
+      tag: String(tag).slice(0, 32),
+      x: tx,
+      y: ty,
+      detonateTick: null,
+      blinded: 0,
+      followupDamage: 0,
+      fireDamage: 0,
+      enemiesInside: 0,
+      displaced: 0,
+      screenLineSec: 0,
+    });
+    this.grenades.push({
+      id: this.nextItemId(u.id, 'g'),
+      item,
+      team: u.team,
+      ownerId: u.id,
+      x: u.x,
+      y: u.y,
+      sx: u.x,
+      sy: u.y,
+      tx,
+      ty,
+      remaining: Math.hypot(tx - u.x, ty - u.y),
+      logIndex,
+    });
+    this.grenades.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    this.emit('throw', u.id, item, d);
+    return true;
+  }
+
+  private updateGrenades(): void {
+    if (this.grenades.length === 0) return;
+    const keep: GrenadeState[] = [];
+    for (const g of this.grenades) {
+      const def = SUPPORT_ITEMS[g.item];
+      const step = Math.min(def.throwSpeed * this.dt, g.remaining);
+      const len = Math.hypot(g.tx - g.x, g.ty - g.y);
+      let ex = g.tx;
+      let ey = g.ty;
+      if (len > 1e-6) {
+        ex = g.x + ((g.tx - g.x) / len) * step;
+        ey = g.y + ((g.ty - g.y) / len) * step;
+      }
+      // 壁に当たったら手前で止まって起爆
+      const t = this.map.raycast(g.x, g.y, ex, ey);
+      if (t < 1) {
+        const back = Math.max(0, t - 4 / Math.max(1, step));
+        g.x += (ex - g.x) * back;
+        g.y += (ey - g.y) * back;
+        this.detonate(g);
+        continue;
+      }
+      g.x = ex;
+      g.y = ey;
+      g.remaining -= step;
+      if (g.remaining <= 0.5) {
+        this.detonate(g);
+        continue;
+      }
+      keep.push(g);
+    }
+    this.grenades = keep;
+  }
+
+  private detonate(g: GrenadeState): void {
+    const def = SUPPORT_ITEMS[g.item];
+    const rec = this.supportLog[g.logIndex];
+    rec.detonateTick = this.tick;
+    rec.x = g.x;
+    rec.y = g.y;
+    this.emit('detonate', g.ownerId, g.item, 0);
+    if (g.item === 'flash') {
+      this.flashes.push({ x: g.x, y: g.y, r: def.radius, team: g.team });
+      const R = def.radius;
+      const minF = def.minBlindFrac ?? 0.4;
+      const full = def.duration * this.tickRate;
+      for (const u of this.units) {
+        if (!u.alive || u.team === g.team) continue;
+        const d = Math.hypot(u.x - g.x, u.y - g.y);
+        if (d > R + u.radius || !this.canSee(g.x, g.y, u.x, u.y)) continue;
+        let f = 1 - (1 - minF) * Math.min(1, d / R);
+        // 炸裂点に背を向けていれば効果が弱い
+        if (d > 1 && Math.cos(u.facing) * (g.x - u.x) + Math.sin(u.facing) * (g.y - u.y) < 0) f *= def.facingAwayMul ?? 0.6;
+        const ticks = Math.round(full * f);
+        if (ticks > u.blindTicks) {
+          u.blindTicks = ticks;
+          this.blindBy.set(u.id, g.logIndex);
+        }
+        rec.blinded++;
+        this.emit('blind', g.ownerId, u.id, ticks / this.tickRate);
+      }
+      for (const d of this.deployables) {
+        if (!d.alive || d.team === g.team || d.kind === 'mine') continue;
+        const dd = Math.hypot(d.x - g.x, d.y - g.y);
+        if (dd > R || !this.canSee(g.x, g.y, d.x, d.y)) continue;
+        d.blindTicks = Math.max(d.blindTicks, Math.round(full * (1 - (1 - minF) * Math.min(1, dd / R))));
+      }
+      return;
+    }
+    const e: AreaEffectState = {
+      id: this.nextItemId(g.ownerId, 'e'),
+      kind: g.item === 'smoke' ? 'smoke' : 'fire',
+      team: g.team,
+      ownerId: g.ownerId,
+      x: g.x,
+      y: g.y,
+      radius: def.radius,
+      age: 0,
+      ttl: Math.round(def.duration * this.tickRate),
+      logIndex: g.logIndex,
+    };
+    if (e.kind === 'fire') {
+      const inside = this.units.filter((u) => u.alive && u.team !== g.team && Math.hypot(u.x - g.x, u.y - g.y) <= def.radius).map((u) => u.id);
+      rec.enemiesInside = inside.length;
+      this.fireInside.set(g.logIndex, inside);
+    }
+    this.effects.push(e);
+    this.effects.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+
+  private updateEffects(): void {
+    const burning = new Map<string, number>();
+    const keep: AreaEffectState[] = [];
+    for (const e of this.effects) {
+      e.age++;
+      const rec = this.supportLog[e.logIndex];
+      if (e.kind === 'fire') {
+        const def = SUPPORT_ITEMS.molotov;
+        const per = milli((def.dps ?? 0) * this.dt);
+        for (const u of this.units) {
+          if (!u.alive || u.team === e.team) continue;
+          if (Math.hypot(u.x - e.x, u.y - e.y) > e.radius + u.radius * 0.5) continue;
+          this.addDamage(u.id, per, e.ownerId, true);
+          rec.fireDamage += per / 1000;
+          burning.set(u.id, e.logIndex);
+        }
+        for (const d of this.deployables) {
+          if (!d.alive || d.team === e.team || d.kind === 'drone') continue;
+          if (Math.hypot(d.x - e.x, d.y - e.y) > e.radius) continue;
+          this.addDamage(d.id, per, e.ownerId, true);
+          rec.fireDamage += per / 1000;
+        }
+        if (e.age === Math.round(1.5 * this.tickRate)) {
+          for (const id of this.fireInside.get(e.logIndex) ?? []) {
+            const u = this.unitById.get(id)!;
+            if (u.alive && Math.hypot(u.x - e.x, u.y - e.y) > e.radius) rec.displaced++;
+          }
+        }
+      } else if (e.age % 15 === 0) {
+        // 遮蔽量の計測: 射程内で壁に遮られていない敵→味方の射線のうち、この煙が遮ったもの
+        const r = this.effectRadius(e);
+        let n = 0;
+        for (const a of this.units) {
+          if (!a.alive || a.team === e.team) continue;
+          const wr = WEAPONS[a.weapon];
+          if (wr.kind !== 'gun' && wr.kind !== 'beam') continue;
+          for (const v of this.units) {
+            if (!v.alive || v.team !== e.team) continue;
+            const sx = v.x - a.x;
+            const sy = v.y - a.y;
+            const l2 = sx * sx + sy * sy;
+            if (l2 > (wr.range + v.radius) ** 2 || l2 <= PERCEPTION.smokeCloseRange ** 2) continue;
+            const t = Math.max(0, Math.min(1, ((e.x - a.x) * sx + (e.y - a.y) * sy) / l2));
+            const dx = a.x + sx * t - e.x;
+            const dy = a.y + sy * t - e.y;
+            if (dx * dx + dy * dy >= r * r) continue;
+            if (this.map.lineOfSight(a.x, a.y, v.x, v.y)) n++;
+          }
+        }
+        rec.screenLineSec += n * 0.5;
+      }
+      if (e.age >= e.ttl) {
+        this.fireInside.delete(e.logIndex);
+        continue;
+      }
+      keep.push(e);
+    }
+    this.effects = keep;
+    this.burningBy = burning;
   }
 
   private spawnDeployable(u: UnitState, w: WeaponDefinition): void {
@@ -681,6 +983,7 @@ export class Battle {
       armTimer: w.armTime,
       attackMul: w.scalesWithAttack ? u.attackMul : 1,
       facing: u.facing,
+      blindTicks: 0,
     };
     this.deployables.push(d);
     this.deployables.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

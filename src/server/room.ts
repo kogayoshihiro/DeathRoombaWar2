@@ -5,7 +5,7 @@ import { TEAMS, otherTeam, type MatchConfig, type TeamId, type UnitConfig } from
 import { validateMatchConfig } from '../shared/validation';
 import type { Battle } from '../simulation/battle';
 import { MatchController } from '../simulation/match';
-import { makeSnapshot } from '../simulation/snapshot';
+import { makeSnapshot, type BattleSnapshot } from '../simulation/snapshot';
 
 /** 送信先の抽象(ws 以外にテスト用の疑似接続も使える) */
 export interface Conn {
@@ -69,6 +69,7 @@ export class Room {
   private abandonTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingCells = new Set<number>();
   private pendingExplosions: { x: number; y: number; r: number }[] = [];
+  private pendingFlashes: BattleSnapshot['flashes'] = [];
   private tickStart = 0;
   private ticksRun = 0;
   closed = false;
@@ -208,6 +209,7 @@ export class Room {
     b.step(this.controllers!);
     for (const i of b.changedCells) this.pendingCells.add(i);
     for (const e of b.explosions) this.pendingExplosions.push(e);
+    for (const f of b.flashes) this.pendingFlashes.push(f);
     const prev = this.match.phase;
     this.match.syncBattlePhase();
     if (prev !== this.match.phase) this.broadcastView();
@@ -215,6 +217,8 @@ export class Room {
       const snap = makeSnapshot(b, { changed: [...this.pendingCells], withProgress: true });
       snap.explosions = this.pendingExplosions;
       this.pendingExplosions = [];
+      snap.flashes = this.pendingFlashes;
+      this.pendingFlashes = [];
       this.pendingCells.clear();
       this.broadcast({ t: 'snapshot', snap });
     }

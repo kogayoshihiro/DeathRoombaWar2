@@ -11,6 +11,7 @@ import {
 } from '../shared/types';
 import type { Battle, TeamController } from '../simulation/battle';
 import { Rng } from '../simulation/rng';
+import { SupportPlanner } from './supportOps';
 import { TeamWorld, type Region, type UnitMetrics } from './worldModel';
 
 // =====================================================================================
@@ -79,6 +80,14 @@ export interface AiOptions {
   actionBias?: Partial<Record<ActionType, number>>;
   /** デバッグ情報を記録するか */
   debug?: boolean;
+  /** 支援装備を使うか */
+  useSupport?: boolean;
+  /** 支援装備をチーム作戦として連携して使うか(false: 各機が単独で使う) */
+  teamOps?: boolean;
+  /** 味方と索敵情報を共有するか(未指定は設定ファイルの値) */
+  shareInfo?: boolean;
+  /** 比較用: 知覚の制限なし(敵の位置を常に知る) */
+  omniscient?: boolean;
 }
 
 interface Memory {
@@ -159,8 +168,9 @@ export class TacticalAI implements TeamController {
   /** AI処理時間の累計(ms) */
   cpuMs = 0;
   private rng: Rng | null = null;
-  private battle!: Battle;
-  private team!: TeamId;
+  battle!: Battle;
+  team!: TeamId;
+  readonly support: SupportPlanner;
 
   constructor(opts: Partial<AiOptions> & { profile?: AiProfileId } = {}) {
     this.opts = {
@@ -172,7 +182,32 @@ export class TacticalAI implements TeamController {
       actionBias: opts.actionBias,
       riskScale: opts.riskScale ?? DEFAULT_RISK_SCALE,
       debug: opts.debug ?? true,
+      useSupport: opts.useSupport ?? true,
+      teamOps: opts.teamOps ?? true,
+      shareInfo: opts.shareInfo,
+      omniscient: opts.omniscient,
     };
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const self = this;
+    this.support = new SupportPlanner(
+      {
+        get battle() {
+          return self.battle;
+        },
+        get world() {
+          return self.world;
+        },
+        get team() {
+          return self.team;
+        },
+        actionOf: (id) => self.memory.get(id)?.action ?? null,
+        forceEval: (id) => {
+          const m = self.memory.get(id);
+          if (m) m.forceEval = true;
+        },
+      },
+      this.opts.teamOps!,
+    );
   }
 
   decide(battle: Battle, team: TeamId): Map<string, UnitCommand> {
@@ -180,12 +215,15 @@ export class TacticalAI implements TeamController {
     this.battle = battle;
     this.team = team;
     if (!this.world || this.world.map !== battle.map) {
-      this.world = new TeamWorld(battle, team);
+      this.world = new TeamWorld(battle, team, this.opts.shareInfo, this.opts.omniscient);
       this.rng = new Rng(battle.aiSeed(team));
       this.memory.clear();
+      this.support.reset();
     }
     const out = new Map<string, UnitCommand>();
+    this.world.perception.update(battle);
     if (battle.tick % TEAM_PERIOD === 0 || this.world.fields.size === 0) this.teamUpdate();
+    if (this.opts.useSupport) this.support.tick();
     for (const u of battle.units) {
       if (u.team !== team || !u.alive) continue;
       const mem = this.mem(u);
@@ -237,7 +275,7 @@ export class TacticalAI implements TeamController {
     const w = this.world!;
     w.update(b);
     const mine = b.units.filter((u) => u.alive && u.team === this.team);
-    const enemies = b.units.filter((u) => u.alive && u.team !== this.team);
+    const enemies = w.enemies;
     const opening = b.elapsedSec < 8;
     const late = b.remainingSec < 15;
     const behind = w.pWin < 0.42;
@@ -380,6 +418,9 @@ export class TacticalAI implements TeamController {
         remaining.set(best, remaining.get(best)! - m.captureRate * HORIZON * 0.8);
       }
     }
+
+    // --- 支援装備の作戦
+    if (this.opts.useSupport) this.support.plan();
   }
 
   private escortOfValues(): string[] {
@@ -391,9 +432,14 @@ export class TacticalAI implements TeamController {
   private actionValid(u: UnitState, a: Action): boolean {
     const b = this.battle;
     if (a.targetId) {
-      const t = b.unitById.get(a.targetId);
-      if (t && !t.alive) return false;
-      if (!t && a.type !== 'deploy') return false;
+      if (a.type === 'attack') {
+        // 敵は知覚上の情報(見失って忘れたら無効)
+        if (!this.world!.perception.ghost(a.targetId)) return false;
+      } else {
+        const t = b.unitById.get(a.targetId);
+        if (t && !t.alive) return false;
+        if (!t && a.type !== 'deploy') return false;
+      }
     }
     if (a.type === 'initial') return !this.mem(u).initialDone && b.tick < b.openingTicks;
     if (a.type === 'clean' && a.region !== undefined) {
@@ -419,7 +465,7 @@ export class TacticalAI implements TeamController {
     const riskW = (tw.risk ?? 1) * (this.opts.riskScale ?? 1);
     const H = Math.min(HORIZON, Math.max(0.5, w.remaining));
     const myDanger = w.dangerAt(u.x, u.y);
-    const enemies = b.units.filter((e) => e.alive && e.team !== this.team);
+    const enemies = w.perception.enemies(u.id);
     const allies = b.units.filter((a) => a.alive && a.team === this.team);
     const annihilation = b.setup.annihilationWin;
 
@@ -557,6 +603,15 @@ export class TacticalAI implements TeamController {
         terms.risk = Math.max(pDeath(incoming, exposure), pdForce) * survival * riskW;
         terms.travelCost = tEngage * myCleanRateValue * 0.3;
         terms.opportunityCost = Math.min(H, exposure) * myCleanRateValue * 0.35;
+        // 支援装備の作戦(閃光で妨害中の敵・煙幕前進の目標など)
+        if (this.opts.useSupport) {
+          const mod = this.support.attackMod(u, e);
+          terms.risk *= mod.riskMul;
+          terms.teamSupport += mod.bonus;
+        }
+        // 見失った敵(最終確認位置へ向かう)は割り引く
+        const age = w.perception.ageSec(e.id, b);
+        if (age > 0.5) terms.eliminationValue *= clamp(1 - age / 10, 0.3, 1);
         for (const k of ['eliminationValue', 'expectedScoreSwing', 'teamSupport', 'terrainAdvantage'] as const) terms[k] *= mult('attack');
         cands.push({
           action: { type: 'attack', targetId: e.id },
@@ -677,7 +732,7 @@ export class TacticalAI implements TeamController {
     if (this.opts.naive) {
       for (const c of cands) {
         if (c.action.type === 'initial') continue;
-        const p = c.action.targetId ? b.unitById.get(c.action.targetId)! : c.action.region !== undefined ? w.regions[c.action.region].center : c.action.point;
+        const p = c.action.targetId ? (w.perception.ghost(c.action.targetId) ?? b.unitById.get(c.action.targetId)!) : c.action.region !== undefined ? w.regions[c.action.region].center : c.action.point;
         const d = p ? w.pathDist(u.id, p.x, p.y) : 0;
         c.utility = (c.action.type === 'attack' ? 10000 : 5000) - d;
       }
@@ -741,8 +796,10 @@ export class TacticalAI implements TeamController {
       const mem = this.memory.get(a.id);
       const d = dist(a, target);
       // 集中目標には周辺の武装機が合流する前提
-      const focus = target === (this.focusTarget ? b.unitById.get(this.focusTarget) : null) && d < 380;
-      const committed = focus || a.id === u.id || (mem?.action?.type === 'attack' && mem.action.targetId && dist(b.unitById.get(mem.action.targetId)!, target) < R);
+      const focusUnit = this.focusTarget ? w.perception.ghost(this.focusTarget) : null;
+      const focus = target === focusUnit && d < 380;
+      const at = mem?.action?.type === 'attack' && mem.action.targetId ? w.perception.ghost(mem.action.targetId) : null;
+      const committed = focus || a.id === u.id || (at !== null && dist(at, target) < R);
       if (!committed && d > R + am.range * 0.5) continue;
       ours += am.dps * am.hp * (committed ? 1 : 0.35);
     }
@@ -757,8 +814,8 @@ export class TacticalAI implements TeamController {
       const kite = me && me.dps > 0 && me.range > em.range + 40 && me.speed >= em.speed * 1.05 ? 0.25 : 1;
       theirs += em.dps * em.hp * kite;
     }
-    for (const d of b.deployables) {
-      if (!d.alive || d.team === this.team || d.kind !== 'turret') continue;
+    for (const d of w.perception.deployables.values()) {
+      if (d.kind !== 'turret') continue;
       const ow = WEAPONS[b.unitById.get(d.ownerId)!.weapon];
       if (dist(d, target) > ow.deployRange) continue;
       theirs += (ow.deployDamage / ow.deployFireInterval) * d.attackMul * 0.6 * (d.hpMilli / 1000);
@@ -820,7 +877,7 @@ export class TacticalAI implements TeamController {
     const w = this.world!;
     const b = this.battle;
     const out: { point: Vec2; traffic: number; reason: string }[] = [];
-    const enemies = b.units.filter((e) => e.alive && e.team !== this.team);
+    const enemies = w.enemies;
     const myDeps = b.deployables.filter((d) => d.team === this.team && d.kind === kind);
     const spaced = (p: Vec2) => myDeps.every((d) => dist(d, p) > (kind === 'mine' ? 70 : 160));
     const push = (p: Vec2, reason: string) => {
@@ -898,7 +955,11 @@ export class TacticalAI implements TeamController {
           break;
         }
         case 'attack': {
-          const e = b.unitById.get(a.targetId!)!;
+          const e = w.perception.ghost(a.targetId!);
+          if (!e) {
+            mem.forceEval = true;
+            break;
+          }
           attackTarget = e.id;
           const res = this.combatMove(u, e, me, mem);
           goal = res.goal;
@@ -944,7 +1005,7 @@ export class TacticalAI implements TeamController {
           const ang = threat ? Math.atan2(ally.y - threat.y, ally.x - threat.x) : Math.atan2(u.y - ally.y, u.x - ally.x);
           goal = { x: ally.x + Math.cos(ang) * 60, y: ally.y + Math.sin(ang) * 60 };
           // 射線が通らない位置なら味方へ向かう
-          if (!w.map.isStandable(goal.x, goal.y) || !w.map.lineOfSight(goal.x, goal.y, ally.x, ally.y) || (!w.map.lineOfSight(u.x, u.y, ally.x, ally.y) && dist(u, ally) < 140))
+          if (!w.map.isStandable(goal.x, goal.y) || !b.canSee(goal.x, goal.y, ally.x, ally.y) || (!b.canSee(u.x, u.y, ally.x, ally.y) && dist(u, ally) < 140))
             goal = { x: ally.x, y: ally.y };
           cmd.targetId = ally.id;
           if (b.hp(ally) >= b.maxHp(ally) - 1) mem.forceEval = true;
@@ -963,20 +1024,31 @@ export class TacticalAI implements TeamController {
       }
     }
 
+    // 支援装備の作戦による移動の上書き(投擲位置へ・突入待機・煙の中を通る接近)
+    if (this.opts.useSupport) {
+      const ov = this.support.moveOverride(u);
+      if (ov) {
+        goal = ov.goal;
+        direct = null;
+        speedF = ov.speedF;
+        if (ov.attackTarget) attackTarget = ov.attackTarget;
+      }
+    }
+
     // 移動
     let mv: Vec2 = { x: 0, y: 0 };
     if (direct) mv = direct;
     else if (goal) mv = this.follow(u, mem, goal, dangerW);
     // 反射行動: 射程で劣る武装敵の接近にはカイト、非武装機は武装敵から離れる(初期移動・攻撃中は除く)
     if (a?.type !== 'initial' && a?.type !== 'attack') {
-      for (const e of b.units) {
-        if (!e.alive || e.team === this.team) continue;
+      for (const e of w.perception.enemies(u.id)) {
+        if (!w.perception.contact(e.id)?.visible) continue;
         const em = w.metrics.get(e.id);
         if (!em || !em.armed) continue;
         const d = dist(u, e);
         const shorter = em.range + 40 < me.range || (WEAPONS[e.weapon].kind === 'melee' && wd.kind !== 'melee');
         const trigger = me.armed ? shorter && me.speed >= em.speed * 0.9 && d < em.range + 70 : d < em.range + 30 && WEAPONS[e.weapon].kind === 'melee';
-        if (trigger && w.map.lineOfSight(u.x, u.y, e.x, e.y)) {
+        if (trigger && b.canSee(u.x, u.y, e.x, e.y)) {
           const k = this.kiteDirection(u, e);
           if (k) {
             mv = k;
@@ -1043,7 +1115,14 @@ export class TacticalAI implements TeamController {
       const threat = this.nearestEnemy(u, (me.range || 100) * 1.3);
       if (ws.ammo < wd.magazine * (wd.kind === 'gun' ? 0.4 : 0.5) && !threat && (wd.kind !== 'heal' || !cmd.targetId)) cmd.ability = { type: 'reload' };
     }
+    // 支援装備の投擲(作戦の投擲役、または単独使用)
+    if (this.opts.useSupport && !cmd.ability && u.support !== 'none') {
+      const t = this.support.throwCommand(u);
+      if (t) cmd.ability = t;
+    }
     if (mem.debug) {
+      const op = this.opts.useSupport ? this.support.opLabel(u.id) : null;
+      if (op) mem.debug.action = `${mem.label} / ${op}`;
       mem.debug.goal = goal;
       mem.debug.path = mem.path.slice();
       mem.debug.target = cmd.targetId;
@@ -1161,7 +1240,7 @@ export class TacticalAI implements TeamController {
     const w = this.world!;
     const wd = WEAPONS[u.weapon];
     const d = dist(u, e);
-    const los = w.map.lineOfSight(u.x, u.y, e.x, e.y);
+    const los = b.canSee(u.x, u.y, e.x, e.y);
     if (wd.kind === 'melee') return { goal: { x: e.x, y: e.y }, direct: los && d < 90 ? { x: (e.x - u.x) / d, y: (e.y - u.y) / d } : null, speedF: 1 };
     const pref = wd.kind === 'drone' ? 200 : me.preferredRange;
     const em = w.metrics.get(e.id) ?? w.unitMetrics(b, e);
@@ -1216,8 +1295,7 @@ export class TacticalAI implements TeamController {
   private nearestEnemy(p: Vec2, maxD: number): UnitState | null {
     let best: UnitState | null = null;
     let bd = maxD;
-    for (const e of this.battle.units) {
-      if (!e.alive || e.team === this.team) continue;
+    for (const e of this.world!.perception.enemies()) {
       const d = dist(e, p);
       if (d < bd || (d === bd && best && e.id < best.id)) {
         bd = d;
@@ -1235,11 +1313,12 @@ export class TacticalAI implements TeamController {
     const range = me.range;
     let best: string | null = null;
     let bestS = -Infinity;
-    for (const e of b.units) {
-      if (!e.alive || e.team === this.team) continue;
+    // 射撃できるのは自機に今見えている敵だけ
+    for (const id of w.perception.visibleTo.get(u.id) ?? []) {
+      const e = w.perception.ghost(id);
+      if (!e) continue;
       const d = dist(u, e);
       if (d > range + e.radius) continue;
-      if (!w.map.lineOfSight(u.x, u.y, e.x, e.y)) continue;
       const em = w.metrics.get(e.id);
       let s = (1 - b.hp(e) / b.maxHp(e)) * 40 + (em ? em.value / 10 : 0) - d * 0.05;
       if (e.id === preferred) s += 1000;
@@ -1250,11 +1329,11 @@ export class TacticalAI implements TeamController {
       }
     }
     if (best) return best;
-    for (const d of b.deployables) {
-      if (!d.alive || d.team === this.team || d.kind === 'mine') continue;
+    for (const d of w.perception.deployables.values()) {
+      if (!d.visible || d.kind === 'mine') continue;
       const dd = dist(u, d);
       if (dd > range) continue;
-      if (!w.map.lineOfSight(u.x, u.y, d.x, d.y)) continue;
+      if (!b.unitCanSee(u, d.x, d.y)) continue;
       const s = -dd;
       if (s > bestS) {
         bestS = s;
@@ -1273,7 +1352,7 @@ export class TacticalAI implements TeamController {
       if (dist(u, a) > WEAPONS.heal.range) continue;
       const missing = 1 - b.hp(a) / b.maxHp(a);
       if (missing <= 0.01) continue;
-      if (!this.world!.map.lineOfSight(u.x, u.y, a.x, a.y)) continue;
+      if (!b.unitCanSee(u, a.x, a.y)) continue;
       const s = missing + this.world!.dangerAt(a.x, a.y) / 100;
       if (s > bestS) {
         bestS = s;

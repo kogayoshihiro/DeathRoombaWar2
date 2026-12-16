@@ -1,0 +1,59 @@
+{
+  "_readme": "支援装備と索敵の調整値(Phase 6)。数値はすべて暫定値。変更時は docs/BALANCE_LOG.md に理由と計測結果を残す。比較実験では環境変数 ROOMBA_EQUIPMENT に同じ形のJSONを渡すと部分的に上書きできる(例: '{\"items\":{\"smoke\":{\"duration\":6}}}')。時間は秒、距離はワールド単位(マップ 960x640)。",
+  "perception": {
+    "visionRange": 560,
+    "smokeCloseRange": 34,
+    "forgetSec": 8,
+    "mineSpotRange": 70,
+    "shareInfo": true
+  },
+  "items": {
+    "smoke": {
+      "name": "スモークグレネード",
+      "short": "煙",
+      "slot": "sub",
+      "cost": 14,
+      "uses": 2,
+      "cooldown": 6,
+      "radius": 64,
+      "duration": 8,
+      "throwRange": 300,
+      "throwSpeed": 380,
+      "throwTime": 0.3,
+      "bloomTime": 0.6,
+      "description": "着弾点に煙幕を展開。煙を通る視界・射線を遮断する(両陣営に有効。至近距離は見える)"
+    },
+    "flash": {
+      "name": "フラッシュバン",
+      "short": "閃",
+      "slot": "sub",
+      "cost": 16,
+      "uses": 2,
+      "cooldown": 6,
+      "radius": 110,
+      "duration": 2.6,
+      "throwRange": 260,
+      "throwSpeed": 420,
+      "throwTime": 0.3,
+      "minBlindFrac": 0.4,
+      "facingAwayMul": 0.6,
+      "blindVision": 40,
+      "description": "炸裂点が見える敵の光学センサーを一時的に妨害(視界40uまで低下し、射撃・投擲・設置物の攻撃が止まる)。距離と向きで効果時間が変わる"
+    },
+    "molotov": {
+      "name": "モロトフ",
+      "short": "炎",
+      "slot": "sub",
+      "cost": 18,
+      "uses": 1,
+      "cooldown": 6,
+      "radius": 52,
+      "duration": 6,
+      "throwRange": 280,
+      "throwSpeed": 360,
+      "throwTime": 0.3,
+      "dps": 14,
+      "description": "着弾点を一定時間炎上させ、範囲内の敵機・敵設置物に継続ダメージ(毎秒14)。陣地からの排除・通路の封鎖に使う"
+    }
+  }
+}

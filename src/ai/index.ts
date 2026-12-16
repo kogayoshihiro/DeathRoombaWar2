@@ -7,7 +7,11 @@ export { TacticalAI } from './tacticalAI';
 export type { UnitDebug, Candidate, Role } from './tacticalAI';
 
 export const AI_PROFILES: Record<AiProfileId, { label: string; description: string }> = {
-  tactical: { label: '戦術AI', description: '清掃と戦闘の期待価値を比較する標準AI(両陣営共通)' },
+  tactical: { label: '戦術AI', description: '清掃と戦闘の期待価値を比較する標準AI(両陣営共通)。支援装備はチーム作戦として連携して使う' },
+  tacticalSolo: { label: '戦術AI(装備は単独使用)', description: '比較用: 支援装備を連携せず、各機が自分の状況だけで使う' },
+  tacticalNoShare: { label: '戦術AI(索敵共有なし)', description: '比較用: 各機は自分で見た敵だけを知る(チーム戦術層は全機の情報を使う)' },
+  tacticalNoGear: { label: '戦術AI(装備不使用)', description: '比較用: 支援装備を使わない' },
+  omniscient: { label: '戦術AI(全知)', description: '比較用: 知覚の制限なし。視界・煙幕に関係なく敵の位置を知る(射撃には視線が必要)' },
   cleanOnly: { label: '清掃のみ', description: '比較用: 清掃区域の選択だけを行う(射程内の敵には発砲)' },
   fightOnly: { label: '戦闘のみ', description: '比較用: 常に敵機を攻撃する(敵がいなければ清掃)' },
   turtle: { label: '自陣待機', description: '比較用: 自陣側1/3に留まり清掃・迎撃のみ行う' },
@@ -35,6 +39,14 @@ export function createController(profile: AiProfileId = 'tactical', opts: { debu
         attackFilter: (e, w) => inOwnZone(w, e.x) || Math.abs(e.x - (w.team === 'BLUE' ? w.map.width / 3 : (2 * w.map.width) / 3)) < 60,
         debug: opts.debug,
       });
+    case 'tacticalSolo':
+      return new TacticalAI({ profile, actions: new Set(all), teamOps: false, debug: opts.debug });
+    case 'tacticalNoShare':
+      return new TacticalAI({ profile, actions: new Set(all), shareInfo: false, debug: opts.debug });
+    case 'tacticalNoGear':
+      return new TacticalAI({ profile, actions: new Set(all), useSupport: false, debug: opts.debug });
+    case 'omniscient':
+      return new TacticalAI({ profile, actions: new Set(all), omniscient: true, debug: opts.debug });
     case 'nearest':
       return new TacticalAI({ profile, actions: new Set(['initial', 'clean', 'attack', 'heal']), naive: true, debug: opts.debug });
     default:

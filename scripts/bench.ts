@@ -2,7 +2,9 @@
 //   npm run bench -- --suite comps --games 100
 //   npm run bench -- --suite rules --games 50
 //   npm run bench -- --suite ai --games 50
-// オプション: --suite comps|rules|ai|all  --games <seed数>  --maps <id,...>  --workers <n>  --out <dir>
+//   npm run bench -- --suite rr --games 10 [--comps a,b,c]   総当たり(全組合せ・全滅ON/OFF)
+//   npm run bench -- --suite cross --games 4 --comps a,b --vs c,d --aiA tactical,tacticalNoGear   交差比較
+// オプション: --suite comps|rules|ai|rr|cross|all  --games <seed数>  --maps <id,...>  --workers <n>  --out <dir>
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { join } from 'node:path';
@@ -39,6 +41,22 @@ if (suite === 'rules' || suite === 'all') {
   for (const [a, b] of pairs)
     for (const ann of [true, false])
       for (const cum of [0, 50, 80, 100]) for (const map of maps) add({ map, compA: a, compB: b, annihilation: ann, cumulativeWeightPct: cum });
+}
+if (suite === 'rr') {
+  // 総当たり: 各編成ペア(A<B) × 全マップ × 全滅ON/OFF、累積80%
+  const list = arg('comps', [...COMPS, 'drone_laser'].join(',')).split(',');
+  for (let i = 0; i < list.length; i++)
+    for (let j = i + 1; j < list.length; j++)
+      for (const ann of [true, false]) for (const map of maps) add({ map, compA: list[i], compB: list[j], annihilation: ann, cumulativeWeightPct: 80 });
+}
+if (suite === 'cross') {
+  // 交差比較: --comps の各編成(A, AI は --aiA の各プロファイル) × --vs の各編成(B, 戦術AI)。全マップ × 全滅ON/OFF
+  const listA = arg('comps', 'smoke_push,flash_breach,molotov_siege,support_unit,gear_spam').split(',');
+  const listB = arg('vs', [...COMPS, 'drone_laser'].join(',')).split(',');
+  const ais = arg('aiA', 'tactical').split(',') as AiProfileId[];
+  for (const ai of ais)
+    for (const a of listA)
+      for (const b of listB) for (const ann of [true, false]) for (const map of maps) add({ map, compA: a, compB: b, aiA: ai, aiB: 'tactical', annihilation: ann, cumulativeWeightPct: 80 });
 }
 if (suite === 'ai' || suite === 'all') {
   for (const ai of ['cleanOnly', 'fightOnly', 'turtle', 'nearest'] as AiProfileId[])

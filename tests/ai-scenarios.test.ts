@@ -38,8 +38,9 @@ describe('AIシナリオ', () => {
 
   it('清掃特化機は武装した敵から離れて別区域を清掃する', () => {
     const b = makeBattle([unit('c', 'none', { cleanRange: 3, cleanRate: 3 })], [unit('g', 'ar', { hp: 5 })]);
-    place(b, 'B0', 400, 320);
-    place(b, 'R0', 540, 320);
+    // 互いに見える位置に置く(Phase 6 以降、AIは見えない敵を知らない)
+    place(b, 'B0', 400, 420);
+    place(b, 'R0', 540, 420);
     const ctrl = { BLUE: tactical(), RED: idle };
     for (let i = 0; i < 150; i++) b.step(ctrl);
     const c = b.unitById.get('B0')!;
@@ -50,8 +51,8 @@ describe('AIシナリオ', () => {
 
   it('SRは近接機から距離を保って攻撃する', () => {
     const b = makeBattle([unit('s', 'sr', { speed: 3, hp: 3 })], [unit('k', 'blade', { speed: 1, hp: 5 })], { annihilationWin: false });
-    place(b, 'B0', 360, 320);
-    place(b, 'R0', 560, 320);
+    place(b, 'B0', 360, 420);
+    place(b, 'R0', 560, 420);
     const ctrl: Record<'BLUE' | 'RED', TeamController> = { BLUE: tactical(), RED: createController('fightOnly') };
     let close = 0;
     let sum = 0;

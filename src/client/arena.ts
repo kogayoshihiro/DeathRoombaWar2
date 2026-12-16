@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import type { MapDefinition, TeamId } from '../shared/types';
 import { gameMapFor } from '../simulation/gameMap';
-import type { BattleSnapshot, DeployableSnap, ProjectileSnap, UnitSnap } from '../simulation/snapshot';
+import type { BattleSnapshot, DeployableSnap, GrenadeSnap, ProjectileSnap, UnitSnap } from '../simulation/snapshot';
 import { COLORS, WEAPON_GLYPH, drawCell, drawSpawns, drawWalls } from './draw';
 import type { DebugProvider } from './session';
 
@@ -16,6 +16,9 @@ export interface ArenaToggles {
 const hex = (c: string) => Phaser.Display.Color.HexStringToColor(c).color;
 const TEAM_COL: Record<TeamId, number> = { BLUE: hex(COLORS.blue), RED: hex(COLORS.red) };
 const TEAM_DARK: Record<TeamId, number> = { BLUE: hex(COLORS.blueDark), RED: hex(COLORS.redDark) };
+const ITEM_COL: Record<string, number> = { smoke: 0xe5e7eb, flash: 0xfef9c3, molotov: 0xf97316 };
+const ITEM_TEXT_COL: Record<string, string> = { smoke: '#e5e7eb', flash: '#fef08a', molotov: '#fb923c' };
+const ITEM_CALL: Record<string, string> = { smoke: 'スモーク!', flash: 'フラッシュ!', molotov: 'モロトフ!' };
 
 /**
  * 戦闘描画(Phaser)。スナップショットを受け取り、前回との間を補間して描く。
@@ -36,6 +39,13 @@ export class ArenaScene extends Phaser.Scene {
   private interval = 1000 / 30;
   private owners!: Uint8Array;
   private explosions: { x: number; y: number; r: number; t: number }[] = [];
+  private flashFx: { x: number; y: number; r: number; t: number }[] = [];
+  /** 投擲時の吹き出し(観戦者向け) */
+  private callouts: { id: string; text: string; color: string; t: number }[] = [];
+  private calloutTexts: Phaser.GameObjects.Text[] = [];
+  private gSmoke!: Phaser.GameObjects.Graphics;
+  /** 新しい投擲・閃光を通知(観戦フィード用) */
+  onSupportEvent: ((ev: { tick: number; kind: 'throw' | 'flash'; actor: string | null; item: string; tag: string; blinded?: number }) => void) | null = null;
   private lastPos = new Map<string, { x: number; y: number }>();
   selected: string | null = null;
   toggles: ArenaToggles = { cleanRange: false, hp: true, names: false, debug: false, danger: null };
@@ -65,6 +75,8 @@ export class ArenaScene extends Phaser.Scene {
     this.gDebug = this.add.graphics();
     this.gFx = this.add.graphics();
     this.gUnits = this.add.graphics();
+    // 煙幕は機体の上に重ねる(中の機体が見えにくくなる = 視界が遮られていることを表す)
+    this.gSmoke = this.add.graphics();
     this.gOver = this.add.graphics();
     const cam = this.cameras.main;
     cam.setBounds(-200, -200, m.width + 400, m.height + 400);
@@ -179,10 +191,24 @@ export class ArenaScene extends Phaser.Scene {
       // 実測のスナップショット間隔を平滑化(速度変更・ネットワーク揺らぎへの追従)
       this.interval = this.interval * 0.8 + Math.min(200, now - this.curAt) * 0.2;
     }
+    // 新しい投擲(吹き出しと観戦フィード)
+    const before = new Set(this.cur?.grenades.map((g) => g.id) ?? []);
+    if (this.cur && !s.full)
+      for (const g of s.grenades) {
+        if (before.has(g.id)) continue;
+        const owner = g.id.slice(0, g.id.indexOf('~'));
+        this.callouts.push({ id: owner, text: ITEM_CALL[g.item] ?? g.item, color: ITEM_TEXT_COL[g.item] ?? '#fff', t: now });
+        this.onSupportEvent?.({ tick: s.tick, kind: 'throw', actor: owner, item: g.item, tag: g.tag });
+      }
+    if (this.cur && !s.full && s.flashes.length) {
+      const blindNow = s.units.filter((u) => u.blind && !this.cur!.units.find((p) => p.id === u.id)?.blind).length;
+      for (let k = 0; k < s.flashes.length; k++) this.onSupportEvent?.({ tick: s.tick, kind: 'flash', actor: null, item: 'flash', tag: '', blinded: blindNow });
+    }
     this.prev = this.cur && !s.full ? this.cur : null;
     this.cur = s;
     this.curAt = now;
     for (const e of s.explosions) this.explosions.push({ ...e, t: now });
+    for (const f of s.flashes) this.flashFx.push({ x: f.x, y: f.y, r: f.r, t: now });
   }
 
   update(): void {
@@ -201,6 +227,114 @@ export class ArenaScene extends Phaser.Scene {
     this.drawDebug(s, pos);
     this.drawFx(s, pos, now, alpha);
     this.drawUnits(s, pos, alpha);
+    this.drawSupport(s, pos, now, alpha);
+  }
+
+  /** 支援装備: 炎(床面)・煙幕(機体の上)・投擲物・閃光・妨害中マーカー・吹き出し */
+  private drawSupport(s: BattleSnapshot, pos: Map<string, { x: number; y: number }>, now: number, alpha: number): void {
+    const f = this.gFx;
+    const g = this.gSmoke;
+    const o = this.gOver;
+    g.clear();
+    const t = now / 1000;
+    for (const e of s.effects) {
+      const fade = Math.min(1, e.life * 4);
+      if (e.kind === 'fire') {
+        // 炎: 橙の床面 + ゆらぐ炎 + 投げた陣営の色の破線輪郭(その陣営の敵だけが燃える)
+        f.fillStyle(0xea580c, 0.32 * fade);
+        f.fillCircle(e.x, e.y, e.r);
+        for (let k = 0; k < 9; k++) {
+          const a = k * 2.4 + Math.sin(t * 3 + k) * 0.3;
+          const rr = e.r * (0.25 + 0.6 * ((k * 0.37) % 1));
+          const fx = e.x + Math.cos(a) * rr;
+          const fy = e.y + Math.sin(a) * rr;
+          const hgt = 7 + 4 * Math.sin(t * 9 + k * 1.7);
+          f.fillStyle(k % 2 ? 0xfbbf24 : 0xf97316, 0.85 * fade);
+          f.fillTriangle(fx - 4, fy + 3, fx + 4, fy + 3, fx, fy - hgt);
+        }
+        this.dashedCircle(f, e.x, e.y, e.r, TEAM_COL[e.team], 0.9 * fade, 2);
+      } else {
+        // 煙幕: 重なった灰色の煙 + 残り時間の弧
+        for (let k = 0; k < 7; k++) {
+          const a = k * 0.9 + t * 0.15;
+          const d = k === 0 ? 0 : e.r * 0.45;
+          g.fillStyle(0xd4d4d8, 0.2 * fade);
+          g.fillCircle(e.x + Math.cos(a) * d, e.y + Math.sin(a) * d, e.r * (k === 0 ? 0.75 : 0.55));
+        }
+        g.fillStyle(0x9ca3af, 0.38 * fade);
+        g.fillCircle(e.x, e.y, e.r);
+        g.lineStyle(2, 0xf4f4f5, 0.8 * fade);
+        g.strokeCircle(e.x, e.y, e.r);
+        g.lineStyle(3, TEAM_COL[e.team], 0.9);
+        g.beginPath();
+        g.arc(e.x, e.y, e.r + 4, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * e.life);
+        g.strokePath();
+      }
+    }
+    // 投擲物(放物線の高さを影とずらして表現)
+    const prevG = new Map<string, GrenadeSnap>(this.prev?.grenades.map((x) => [x.id, x]) ?? []);
+    for (const gr of s.grenades) {
+      const q = prevG.get(gr.id);
+      const x = q ? q.x + (gr.x - q.x) * alpha : gr.x;
+      const y = q ? q.y + (gr.y - q.y) * alpha : gr.y;
+      const total = Math.hypot(gr.tx - gr.sx, gr.ty - gr.sy) || 1;
+      const k = Math.min(1, Math.hypot(x - gr.sx, y - gr.sy) / total);
+      const hgt = 4 * 26 * k * (1 - k);
+      o.lineStyle(1, 0xffffff, 0.35);
+      o.lineBetween(gr.sx, gr.sy, gr.tx, gr.ty);
+      o.lineStyle(1.5, ITEM_COL[gr.item], 0.9);
+      o.strokeCircle(gr.tx, gr.ty, 5);
+      o.fillStyle(0x000000, 0.35);
+      o.fillEllipse(x, y, 8, 4);
+      o.fillStyle(ITEM_COL[gr.item], 1);
+      o.fillCircle(x, y - hgt, 4.5);
+      o.lineStyle(1.5, TEAM_COL[gr.team], 1);
+      o.strokeCircle(x, y - hgt, 4.5);
+    }
+    // 閃光の炸裂
+    this.flashFx = this.flashFx.filter((e) => now - e.t < 500);
+    for (const e of this.flashFx) {
+      const k = (now - e.t) / 500;
+      o.fillStyle(0xffffff, 0.75 * (1 - k));
+      o.fillCircle(e.x, e.y, e.r * (0.3 + 0.7 * k));
+      o.lineStyle(3, 0xfef08a, 1 - k);
+      o.strokeCircle(e.x, e.y, e.r);
+    }
+    // 妨害中の機体: 白黄の放射線(目が眩んでいる)
+    for (const u of s.units) {
+      if (!u.alive || !u.blind) continue;
+      const p = pos.get(u.id)!;
+      const spin = t * 4;
+      o.lineStyle(2, 0xfef08a, 0.95);
+      for (let k = 0; k < 8; k++) {
+        const a = spin + (k * Math.PI) / 4;
+        o.lineBetween(p.x + Math.cos(a) * 15, p.y + Math.sin(a) * 15, p.x + Math.cos(a) * 21, p.y + Math.sin(a) * 21);
+      }
+    }
+    // 吹き出し
+    this.callouts = this.callouts.filter((c) => now - c.t < 1200);
+    this.callouts.forEach((c, i) => {
+      let txt = this.calloutTexts[i];
+      if (!txt) {
+        txt = this.add.text(0, 0, '', { fontFamily: 'sans-serif', fontSize: '12px', fontStyle: 'bold', color: '#fff', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5, 1).setDepth(7);
+        this.calloutTexts[i] = txt;
+      }
+      const p = pos.get(c.id);
+      if (!p) return txt.setVisible(false);
+      const k = (now - c.t) / 1200;
+      txt.setText(c.text).setColor(c.color).setPosition(p.x, p.y - 22 - k * 12).setAlpha(1 - k * k).setVisible(true);
+    });
+    for (let i = this.callouts.length; i < this.calloutTexts.length; i++) this.calloutTexts[i].setVisible(false);
+  }
+
+  private dashedCircle(g: Phaser.GameObjects.Graphics, x: number, y: number, r: number, col: number, a: number, w: number): void {
+    g.lineStyle(w, col, a);
+    const n = 16;
+    for (let k = 0; k < n; k++) {
+      g.beginPath();
+      g.arc(x, y, r, (k / n) * Math.PI * 2, ((k + 0.55) / n) * Math.PI * 2);
+      g.strokePath();
+    }
   }
 
   private drawDebug(s: BattleSnapshot, pos: Map<string, { x: number; y: number }>): void {

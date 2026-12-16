@@ -36,6 +36,7 @@ export class LocalSession implements Session {
   private disposed = false;
   private pendingCells = new Set<number>();
   private pendingExplosions: { x: number; y: number; r: number }[] = [];
+  private pendingFlashes: BattleSnapshot['flashes'] = [];
   readonly playback: PlaybackControl;
   readonly debug: DebugProvider;
 
@@ -198,6 +199,7 @@ export class LocalSession implements Session {
     b.step(this.controllers!);
     for (const i of b.changedCells) this.pendingCells.add(i);
     for (const e of b.explosions) this.pendingExplosions.push(e);
+    for (const f of b.flashes) this.pendingFlashes.push(f);
     const prev = this.match.phase;
     this.match.syncBattlePhase();
     if (prev !== this.match.phase) this.sync();
@@ -208,6 +210,8 @@ export class LocalSession implements Session {
     const snap: BattleSnapshot = makeSnapshot(b, { changed: [...this.pendingCells], withProgress: true });
     snap.explosions = this.pendingExplosions;
     this.pendingExplosions = [];
+    snap.flashes = this.pendingFlashes;
+    this.pendingFlashes = [];
     this.pendingCells.clear();
     this.em.emit({ type: 'snapshot', snap });
   }
