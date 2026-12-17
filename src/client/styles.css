@@ -94,5 +94,8 @@ details summary { cursor: pointer; color: var(--muted); }
 .legend-gear .lg.smoke { background: #9ca3af; border: 2px solid #f4f4f5; }
 .legend-gear .lg.fire { background: #ea580c; border: 2px dashed #fbbf24; }
 .legend-gear .lg.blind { width: auto; height: auto; color: #fef08a; font-weight: bold; }
+.legend-gear .lg.decoy { background: rgba(192, 132, 252, 0.45); border: 2px dashed #c084fc; }
+.legend-gear .lg.emp { width: auto; height: auto; color: #22d3ee; font-weight: bold; }
+.legend-gear .lg.shield { background: rgba(103, 232, 249, 0.2); border: 2px solid #67e8f9; }
 .gear-feed { font-size: 12px; margin-bottom: 8px; padding: 4px 6px; background: rgba(255,255,255,0.04); border-radius: 4px; }
 .gear-feed b { display: block; font-size: 11px; color: var(--muted, #9ca3af); }

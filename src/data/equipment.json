@@ -54,6 +54,55 @@
       "throwTime": 0.3,
       "dps": 14,
       "description": "着弾点を一定時間炎上させ、範囲内の敵機・敵設置物に継続ダメージ(毎秒14)。陣地からの排除・通路の封鎖に使う"
+    },
+    "decoy": {
+      "name": "デコイ",
+      "short": "囮",
+      "slot": "sub",
+      "cost": 14,
+      "uses": 2,
+      "cooldown": 5,
+      "radius": 0,
+      "duration": 9,
+      "throwRange": 280,
+      "throwSpeed": 360,
+      "throwTime": 0.3,
+      "hp": 45,
+      "driftSpeed": 50,
+      "driftTime": 2.5,
+      "revealRange": 70,
+      "description": "敵の知覚に機体(投擲者と同じ外見・装備)として映る囮。近距離(70u)で確認されるか被弾すると正体が分かる。着弾後しばらく投擲方向へ進む"
+    },
+    "emp": {
+      "name": "EMPグレネード",
+      "short": "電",
+      "slot": "sub",
+      "cost": 16,
+      "uses": 1,
+      "cooldown": 6,
+      "radius": 80,
+      "duration": 3.5,
+      "throwRange": 260,
+      "throwSpeed": 400,
+      "throwTime": 0.3,
+      "slowMul": 0.55,
+      "description": "範囲内の敵の移動を鈍らせ(速度×0.55)、電子装備(子機・タレット・地雷・レーザー・回復・シールド)を一時停止する。壁の向こうには届かない"
+    }
+  },
+  "modules": {
+    "shield": {
+      "name": "シールドジェネレーター",
+      "short": "盾",
+      "slot": "module",
+      "cost": 22,
+      "uses": 2,
+      "cooldown": 8,
+      "radius": 56,
+      "duration": 10,
+      "hp": 160,
+      "deployTime": 0.6,
+      "follow": true,
+      "description": "展開した機体の周囲(半径56u)に障壁を張る(10秒・耐久160)。障壁は展開した機体に追従し、外から入る敵の弾・ビームを止める(中からの射撃は通る)。近接・爆風・炎は防がない。EMPで停止する"
     }
   }
 }

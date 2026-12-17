@@ -1,4 +1,4 @@
-import { PERCEPTION, SUPPORT_ITEMS, supportDef } from '../data/equipment';
+import { MODULES, PERCEPTION, SUPPORT_ITEMS, moduleDef, supportDef } from '../data/equipment';
 import { DEFAULT_BATTLE_RULES, type BattleRules } from '../data/rules';
 import { statValue, UNIT_RADIUS } from '../data/stats';
 import { WEAPONS } from '../data/weapons';
@@ -7,12 +7,14 @@ import {
   type BattleEvent,
   type BattleEventType,
   type BattleResult,
+  type DecoyState,
   type DeployableKind,
   type DeployableState,
   type GrenadeState,
   type MapDefinition,
   type ProjectileState,
   type ScoreState,
+  type ShieldState,
   type SupportUseRecord,
   type TeamConfig,
   type ThrownItem,
@@ -49,6 +51,10 @@ export interface TeamController {
 
 export const DEPLOYABLE_RADIUS: Record<DeployableKind, number> = { drone: 7, turret: 10, mine: 6 };
 const DRONE_SPEED = 150;
+/** デコイの当たり判定(主力機体と同じ大きさに見せる) */
+export const DECOY_RADIUS = UNIT_RADIUS;
+/** EMPで止まる電子装備(メインウェポン側) */
+const ELECTRONIC_WEAPONS = new Set(['laser', 'heal', 'drone', 'turret', 'mine']);
 const DRONE_LEASH = 260;
 const UNIT_ACCEL = 900;
 const Q = 1024; // 押し出し量の量子化(順序非依存の合算のため)
@@ -98,10 +104,16 @@ export class Battle {
   grenades: GrenadeState[] = [];
   /** 煙幕・炎上 */
   effects: AreaEffectState[] = [];
-  /** 直近tickのフラッシュ炸裂(描画用) */
-  flashes: { x: number; y: number; r: number; team: TeamId }[] = [];
+  /** 直近tickのフラッシュ・EMP炸裂(描画用) */
+  flashes: { x: number; y: number; r: number; team: TeamId; kind?: 'emp' }[] = [];
   /** 支援装備の使用記録(分析用) */
   readonly supportLog: SupportUseRecord[] = [];
+  /** デコイ */
+  decoys: DecoyState[] = [];
+  /** シールドジェネレーターの障壁 */
+  shields: ShieldState[] = [];
+  private readonly pendingDecoy = new Map<string, number>();
+  private readonly pendingShield = new Map<string, number>();
 
   private readonly order: number[];
   private readonly unitRng = new Map<string, Rng>();
@@ -174,9 +186,11 @@ export class Battle {
             beamTargetId: null,
           },
           support: sup ? sup.id : 'none',
-          module: uc.module ?? 'none',
+          module: moduleDef(uc.module)?.id ?? 'none',
           supportState: { uses: sup ? sup.uses : 0, cooldown: 0 },
           blindTicks: 0,
+          empTicks: 0,
+          moduleState: { uses: moduleDef(uc.module)?.uses ?? 0, cooldown: 0 },
           stats: {
             damageDealt: 0,
             damageTaken: 0,
@@ -364,8 +378,9 @@ export class Battle {
         my /= len;
       }
       if (u.weaponState.deployTimer > 0) mx = my = 0;
-      const tvx = mx * u.speed;
-      const tvy = my * u.speed;
+      const sp = u.empTicks > 0 ? u.speed * (SUPPORT_ITEMS.emp.slowMul ?? 0.55) : u.speed;
+      const tvx = mx * sp;
+      const tvy = my * sp;
       const dvx = tvx - u.vx;
       const dvy = tvy - u.vy;
       const dv = Math.hypot(dvx, dvy);
@@ -436,11 +451,21 @@ export class Battle {
     if (u) return { x: u.x, y: u.y, vx: u.vx, vy: u.vy, radius: u.radius, team: u.team, isUnit: true, alive: u.alive };
     const d = this.deployables.find((dd) => dd.id === id);
     if (d && d.kind !== 'mine') return { x: d.x, y: d.y, vx: 0, vy: 0, radius: DEPLOYABLE_RADIUS[d.kind], team: d.team, isUnit: false, alive: d.alive };
+    const dc = this.decoys.find((o) => o.id === id);
+    if (dc) return { x: dc.x, y: dc.y, vx: dc.vx, vy: dc.vy, radius: DECOY_RADIUS, team: dc.team, isUnit: false, alive: dc.alive };
     return null;
   }
 
   private addDamage(targetId: string, amountMilli: number, sourceUnitId: string, isFire = false): void {
     if (amountMilli <= 0) return;
+    if (targetId.includes('~d')) {
+      // デコイ(戦績には数えない)
+      if (this.decoys.some((o) => o.id === targetId)) {
+        this.pendingDecoy.set(targetId, (this.pendingDecoy.get(targetId) ?? 0) + amountMilli);
+        this.emit('hit', sourceUnitId, targetId, amountMilli / 1000);
+        return;
+      }
+    }
     const u = this.unitById.get(targetId);
     if (u && !isFire) {
       // 支援装備の効果を受けた敵への追撃(分析用)
@@ -504,6 +529,7 @@ export class Battle {
 
   private resolveCombat(cmds: Record<TeamId, Map<string, UnitCommand>>): void {
     const dt = this.dt;
+    this.syncShields();
     for (const i of this.order) {
       const u = this.units[i];
       if (!u.alive) continue;
@@ -515,6 +541,9 @@ export class Battle {
       if (ws.abilityCooldown > 0) ws.abilityCooldown = Math.max(0, ws.abilityCooldown - dt);
       if (u.supportState.cooldown > 0) u.supportState.cooldown = Math.max(0, u.supportState.cooldown - dt);
       if (u.blindTicks > 0 && --u.blindTicks === 0) this.blindBy.delete(u.id);
+      if (u.empTicks > 0) u.empTicks--;
+      if (u.moduleState.cooldown > 0) u.moduleState.cooldown = Math.max(0, u.moduleState.cooldown - dt);
+      const emp = u.empTicks > 0 && ELECTRONIC_WEAPONS.has(u.weapon);
       if (ws.reloadTimer > 0) {
         ws.reloadTimer -= dt;
         if (ws.reloadTimer <= 1e-9) {
@@ -534,11 +563,13 @@ export class Battle {
       }
       const ab = cmd?.ability ?? null;
       if (ab?.type === 'throw') this.tryThrow(u, ab.item, ab.x, ab.y, ab.tag ?? '');
+      if (ab?.type === 'shield') this.tryShield(u, ab.tag ?? '');
       if (ab?.type === 'reload' && ws.reloadTimer <= 0 && ws.ammo < w.magazine && (w.kind === 'gun' || w.kind === 'beam' || w.kind === 'heal')) {
         ws.reloadTimer = w.reloadTime;
       }
       if (
         ab?.type === 'deploy' &&
+        !emp &&
         ab.kind === w.kind &&
         ws.abilityCooldown <= 0 &&
         this.activeDeployables(u.id, ab.kind) < w.maxActive
@@ -548,7 +579,7 @@ export class Battle {
         if (ws.deployTimer <= 0) this.spawnDeployable(u, w);
         continue;
       }
-      if (ws.reloadTimer > 0) continue;
+      if (ws.reloadTimer > 0 || emp) continue;
       const tid = cmd?.targetId ?? null;
       const tgt = this.findTarget(tid);
       if (!tgt || !tgt.alive || !tid) continue;
@@ -609,7 +640,9 @@ export class Battle {
           if (ws.ammo <= 0 || dist > w.range + tgt.radius) break;
           if (!this.unitCanSee(u, tgt.x, tgt.y)) break;
           u.facing = Math.atan2(dy, dx);
-          this.addDamage(tid, milli(w.damage * dt * mul), u.id);
+          const sh = this.shieldBlockingBeam(u, tgt);
+          if (sh) this.absorb(sh, milli(w.damage * dt * mul));
+          else this.addDamage(tid, milli(w.damage * dt * mul), u.id);
           ws.ammo--;
           ws.beamTargetId = tid;
           this.beams.push({ from: u.id, to: tid, kind: 'laser' });
@@ -629,6 +662,10 @@ export class Battle {
       d.ttl--;
       if (d.cooldown > 0) d.cooldown = Math.max(0, d.cooldown - dt);
       if (d.blindTicks > 0) d.blindTicks--;
+      if (d.empTicks > 0) {
+        d.empTicks--;
+        continue;
+      }
       if (d.kind === 'mine') {
         if (!d.armed) {
           d.armTimer -= dt;
@@ -737,6 +774,29 @@ export class Battle {
       for (const e of this.units) if (e.alive && e.team !== p.team) testCircle(e.id, e.x, e.y, e.radius);
       for (const d of this.deployables)
         if (d.alive && d.team !== p.team && d.kind !== 'mine') testCircle(d.id, d.x, d.y, DEPLOYABLE_RADIUS[d.kind]);
+      for (const d of this.decoys) if (d.alive && d.team !== p.team) testCircle(d.id, d.x, d.y, DECOY_RADIUS);
+      // 敵の障壁: 外から入ってくる弾を止める(内側から撃った弾は通す)
+      let shieldHit: ShieldState | null = null;
+      for (const sh of this.shields) {
+        if (!sh.alive || sh.team === p.team || sh.empTicks > 0) continue;
+        const fx = p.x - sh.x;
+        const fy = p.y - sh.y;
+        const c = fx * fx + fy * fy - sh.radius * sh.radius;
+        if (c <= 0 || segL2 < 1e-9) continue;
+        const bq = 2 * (fx * segX + fy * segY);
+        const disc = bq * bq - 4 * segL2 * c;
+        if (disc < 0) continue;
+        const t = (-bq - Math.sqrt(disc)) / (2 * segL2);
+        if (t < 0 || t > 1) continue;
+        if (t < bestT || (t === bestT && shieldHit === null)) {
+          bestT = t;
+          shieldHit = sh;
+        }
+      }
+      if (shieldHit) {
+        this.absorb(shieldHit, p.damageMilli);
+        continue;
+      }
       if (hitId !== null) {
         this.addDamage(hitId, p.damageMilli, p.ownerUnitId);
         continue;
@@ -751,6 +811,8 @@ export class Battle {
 
     this.updateGrenades();
     this.updateEffects();
+    this.updateDecoys(cmds);
+    this.updateShields();
   }
 
   // ------------------------------------------------------------------ 支援装備
@@ -799,6 +861,11 @@ export class Battle {
       enemiesInside: 0,
       displaced: 0,
       screenLineSec: 0,
+      decoyTargetSec: 0,
+      decoyDamage: 0,
+      empUnits: 0,
+      empDeployables: 0,
+      absorbed: 0,
     });
     this.grenades.push({
       id: this.nextItemId(u.id, 'g'),
@@ -860,6 +927,57 @@ export class Battle {
     rec.x = g.x;
     rec.y = g.y;
     this.emit('detonate', g.ownerId, g.item, 0);
+    if (g.item === 'decoy') {
+      // 投擲方向へしばらく進む(静止した的より機体らしく見せる)
+      const dl = Math.hypot(g.tx - g.sx, g.ty - g.sy);
+      const ux = dl > 1e-6 ? (g.tx - g.sx) / dl : 1;
+      const uy = dl > 1e-6 ? (g.ty - g.sy) / dl : 0;
+      const sp = def.driftSpeed ?? 0;
+      const hp = milli(def.hp ?? 40);
+      this.decoys.push({
+        id: this.nextItemId(g.ownerId, 'd'),
+        team: g.team,
+        ownerId: g.ownerId,
+        x: g.x,
+        y: g.y,
+        vx: ux * sp,
+        vy: uy * sp,
+        facing: Math.atan2(uy, ux),
+        hpMilli: hp,
+        maxHpMilli: hp,
+        alive: true,
+        revealed: false,
+        ttl: Math.round(def.duration * this.tickRate),
+        age: 0,
+        logIndex: g.logIndex,
+      });
+      this.decoys.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      return;
+    }
+    if (g.item === 'emp') {
+      this.flashes.push({ x: g.x, y: g.y, r: def.radius, team: g.team, kind: 'emp' });
+      const full = Math.round(def.duration * this.tickRate);
+      for (const u of this.units) {
+        if (!u.alive || u.team === g.team) continue;
+        if (Math.hypot(u.x - g.x, u.y - g.y) > def.radius + u.radius || !this.map.lineOfSight(g.x, g.y, u.x, u.y)) continue;
+        u.empTicks = Math.max(u.empTicks, full);
+        rec.empUnits++;
+        this.emit('emp', g.ownerId, u.id, def.duration);
+      }
+      for (const d of this.deployables) {
+        if (!d.alive || d.team === g.team) continue;
+        if (Math.hypot(d.x - g.x, d.y - g.y) > def.radius || !this.map.lineOfSight(g.x, g.y, d.x, d.y)) continue;
+        d.empTicks = Math.max(d.empTicks, full);
+        rec.empDeployables++;
+      }
+      for (const sh of this.shields) {
+        if (!sh.alive || sh.team === g.team) continue;
+        if (Math.hypot(sh.x - g.x, sh.y - g.y) > def.radius + sh.radius) continue;
+        sh.empTicks = Math.max(sh.empTicks, full);
+        rec.empDeployables++;
+      }
+      return;
+    }
     if (g.item === 'flash') {
       this.flashes.push({ x: g.x, y: g.y, r: def.radius, team: g.team });
       const R = def.radius;
@@ -970,6 +1088,128 @@ export class Battle {
     this.burningBy = burning;
   }
 
+  /** デコイの移動・寿命・正体の露見(近距離で敵に見られる)・敵に狙われた時間の計測 */
+  private updateDecoys(cmds: Record<TeamId, Map<string, UnitCommand>>): void {
+    if (this.decoys.length === 0) return;
+    const def = SUPPORT_ITEMS.decoy;
+    const driftTicks = Math.round((def.driftTime ?? 0) * this.tickRate);
+    const reveal = def.revealRange ?? 70;
+    for (const d of this.decoys) {
+      if (!d.alive) continue;
+      d.age++;
+      d.ttl--;
+      if (d.age <= driftTicks && (d.vx !== 0 || d.vy !== 0)) {
+        const p = this.map.resolveCircle(d.x + d.vx * this.dt, d.y + d.vy * this.dt, DECOY_RADIUS);
+        if (Math.hypot(p.x - d.x, p.y - d.y) < Math.hypot(d.vx, d.vy) * this.dt * 0.3) d.vx = d.vy = 0;
+        d.x = p.x;
+        d.y = p.y;
+      } else d.vx = d.vy = 0;
+      const rec = this.supportLog[d.logIndex];
+      for (const [, c] of cmds[otherTeam(d.team)]) if (c.targetId === d.id) rec.decoyTargetSec += this.dt;
+      if (!d.revealed) {
+        for (const e of this.units) {
+          if (!e.alive || e.team === d.team) continue;
+          if (Math.hypot(e.x - d.x, e.y - d.y) <= reveal && this.unitCanSee(e, d.x, d.y)) {
+            d.revealed = true;
+            this.emit('decoy_revealed', e.id, d.id, 0);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  /** 追従型の障壁を展開した機体の位置へ動かす(移動の後、射撃の解決の前) */
+  private syncShields(): void {
+    if (this.shields.length === 0 || !MODULES.shield.follow) return;
+    for (const sh of this.shields) {
+      const o = this.unitById.get(sh.ownerId);
+      if (sh.alive && o?.alive) {
+        sh.x = o.x;
+        sh.y = o.y;
+      }
+    }
+  }
+
+  private updateShields(): void {
+    for (const sh of this.shields) {
+      if (!sh.alive) continue;
+      sh.age++;
+      sh.ttl--;
+      if (sh.empTicks > 0) sh.empTicks--;
+    }
+  }
+
+  /** 障壁が射撃を止める(ダメージは集計し、破壊処理でまとめて適用) */
+  private absorb(sh: ShieldState, amountMilli: number): void {
+    this.pendingShield.set(sh.id, (this.pendingShield.get(sh.id) ?? 0) + amountMilli);
+    this.supportLog[sh.logIndex].absorbed += amountMilli / 1000;
+  }
+
+  /** ビームの照射先が敵の障壁の中で、照射元が外なら障壁が受ける */
+  private shieldBlockingBeam(u: UnitState, tgt: { x: number; y: number }): ShieldState | null {
+    let best: ShieldState | null = null;
+    for (const sh of this.shields) {
+      if (!sh.alive || sh.team === u.team || sh.empTicks > 0) continue;
+      const r2 = sh.radius * sh.radius;
+      if ((tgt.x - sh.x) ** 2 + (tgt.y - sh.y) ** 2 > r2 || (u.x - sh.x) ** 2 + (u.y - sh.y) ** 2 <= r2) continue;
+      if (!best || sh.id < best.id) best = sh;
+    }
+    return best;
+  }
+
+  /** シールドジェネレーター: 足元に障壁を張る */
+  private tryShield(u: UnitState, tag: string): boolean {
+    const def = moduleDef(u.module);
+    if (!def || def.id !== 'shield') return false;
+    const ms = u.moduleState;
+    if (ms.uses <= 0 || ms.cooldown > 0 || u.empTicks > 0 || u.weaponState.deployTimer > 0) return false;
+    ms.uses--;
+    ms.cooldown = def.cooldown;
+    u.weaponState.cooldown = Math.max(u.weaponState.cooldown, def.deployTime);
+    const logIndex = this.supportLog.length;
+    this.supportLog.push({
+      tick: this.tick,
+      item: 'shield',
+      team: u.team,
+      ownerId: u.id,
+      tag: String(tag).slice(0, 32),
+      x: u.x,
+      y: u.y,
+      detonateTick: this.tick,
+      blinded: 0,
+      followupDamage: 0,
+      fireDamage: 0,
+      enemiesInside: 0,
+      displaced: 0,
+      screenLineSec: 0,
+      decoyTargetSec: 0,
+      decoyDamage: 0,
+      empUnits: 0,
+      empDeployables: 0,
+      absorbed: 0,
+    });
+    const hp = milli(def.hp);
+    this.shields.push({
+      id: this.nextItemId(u.id, 's'),
+      team: u.team,
+      ownerId: u.id,
+      x: u.x,
+      y: u.y,
+      radius: def.radius,
+      hpMilli: hp,
+      maxHpMilli: hp,
+      alive: true,
+      ttl: Math.round(def.duration * this.tickRate),
+      age: 0,
+      empTicks: 0,
+      logIndex,
+    });
+    this.shields.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    this.emit('shield_up', u.id, null, 0);
+    return true;
+  }
+
   private spawnDeployable(u: UnitState, w: WeaponDefinition): void {
     const kind = w.kind as DeployableKind;
     if (kind !== 'drone' && kind !== 'turret' && kind !== 'mine') return;
@@ -994,6 +1234,7 @@ export class Battle {
       attackMul: w.scalesWithAttack ? u.attackMul : 1,
       facing: u.facing,
       blindTicks: 0,
+      empTicks: 0,
     };
     this.deployables.push(d);
     this.deployables.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -1043,6 +1284,36 @@ export class Battle {
     }
     this.pendingDep.clear();
     this.deployables = this.deployables.filter((d) => d.alive);
+    // デコイ: 被弾で正体が分かる
+    for (const d of this.decoys) {
+      const dmg = this.pendingDecoy.get(d.id) ?? 0;
+      if (d.alive && dmg > 0) {
+        this.supportLog[d.logIndex].decoyDamage += Math.min(dmg, d.hpMilli) / 1000;
+        d.hpMilli -= dmg;
+        if (!d.revealed) {
+          d.revealed = true;
+          this.emit('decoy_revealed', null, d.id, 1);
+        }
+        if (d.hpMilli <= 0) {
+          d.hpMilli = 0;
+          d.alive = false;
+        }
+      }
+      if (d.alive && d.ttl <= 0) d.alive = false;
+    }
+    this.pendingDecoy.clear();
+    this.decoys = this.decoys.filter((d) => d.alive);
+    for (const sh of this.shields) {
+      const dmg = this.pendingShield.get(sh.id) ?? 0;
+      if (sh.alive && dmg > 0) sh.hpMilli -= dmg;
+      if (sh.alive && (sh.hpMilli <= 0 || sh.ttl <= 0)) {
+        sh.hpMilli = Math.max(0, sh.hpMilli);
+        sh.alive = false;
+        this.emit('shield_down', sh.ownerId, sh.id, sh.hpMilli <= 0 ? 1 : 0);
+      }
+    }
+    this.pendingShield.clear();
+    this.shields = this.shields.filter((sh) => sh.alive);
   }
 
   // ------------------------------------------------------------------ 清掃

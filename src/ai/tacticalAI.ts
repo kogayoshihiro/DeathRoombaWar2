@@ -609,6 +609,8 @@ export class TacticalAI implements TeamController {
           terms.risk *= mod.riskMul;
           terms.teamSupport += mod.bonus;
         }
+        // 敵の障壁の中にいる敵は、外からの射撃が届かない(障壁を削るだけになる)
+        if (this.shieldedFrom(u, e)) terms.eliminationValue *= 0.4;
         // 見失った敵(最終確認位置へ向かう)は割り引く
         const age = w.perception.ageSec(e.id, b);
         if (age > 0.5) terms.eliminationValue *= clamp(1 - age / 10, 0.3, 1);
@@ -1120,6 +1122,11 @@ export class TacticalAI implements TeamController {
       const t = this.support.throwCommand(u);
       if (t) cmd.ability = t;
     }
+    // 特殊モジュール(シールド)
+    if (this.opts.useSupport && !cmd.ability && u.module === 'shield') {
+      const t = this.support.shieldCommand(u);
+      if (t) cmd.ability = t;
+    }
     if (mem.debug) {
       const op = this.opts.useSupport ? this.support.opLabel(u.id) : null;
       if (op) mem.debug.action = `${mem.label} / ${op}`;
@@ -1310,6 +1317,18 @@ export class TacticalAI implements TeamController {
     return best;
   }
 
+  /** e が敵の障壁に守られていて、u の射撃(弾・ビーム)が届かないか */
+  private shieldedFrom(u: UnitState, e: { x: number; y: number }): boolean {
+    const k = WEAPONS[u.weapon].kind;
+    if (k !== 'gun' && k !== 'beam') return false;
+    for (const sh of this.battle.shields) {
+      if (sh.team === u.team || !sh.alive || sh.empTicks > 0) continue;
+      const r2 = sh.radius * sh.radius;
+      if ((e.x - sh.x) ** 2 + (e.y - sh.y) ** 2 < r2 && (u.x - sh.x) ** 2 + (u.y - sh.y) ** 2 > r2) return true;
+    }
+    return false;
+  }
+
   private pickFireTarget(u: UnitState, me: UnitMetrics, preferred: string | null): string | null {
     const b = this.battle;
     const w = this.world!;
@@ -1328,6 +1347,7 @@ export class TacticalAI implements TeamController {
       let s = (1 - b.hp(e) / b.maxHp(e)) * 40 + (em ? em.value / 10 : 0) - d * 0.05;
       if (e.id === preferred) s += 1000;
       if (e.id === this.focusTarget) s += 30;
+      if (this.shieldedFrom(u, e)) s -= 1100;
       if (s > bestS) {
         bestS = s;
         best = e.id;

@@ -1,6 +1,6 @@
 import type Phaser from 'phaser';
 import { getMap } from '../data/maps';
-import { SUPPORT_ITEMS } from '../data/equipment';
+import { MODULES, SUPPORT_ITEMS } from '../data/equipment';
 import { WEAPONS } from '../data/weapons';
 import { TEAMS, type TeamId } from '../shared/types';
 import { liveCumulativePoints, projectedScoreIfEndedNow } from '../simulation/scoring';
@@ -31,6 +31,10 @@ export const TAG_JP: Record<string, string> = {
   'molotov-deny': '焼夷妨害',
   solo: '単独使用',
   reactive: '緊急使用',
+  'decoy-lure': '囮誘引',
+  'emp-slow': 'EMP減速',
+  'emp-disable': 'EMP無力化',
+  'shield-cover': '障壁展開',
 };
 
 /**
@@ -111,7 +115,10 @@ export function renderBattle(root: HTMLElement, session: Session, onFinished: ()
     h('span', { class: 'legend-gear', title: '支援装備の表示' },
       h('span', { class: 'lg smoke' }), '煙幕(視界・射線を遮断) ',
       h('span', { class: 'lg fire' }), '炎(輪郭の色の陣営の敵に継続ダメージ) ',
-      h('span', { class: 'lg blind' }, '✶'), '閃光で妨害中(撃てない)'),
+      h('span', { class: 'lg blind' }, '✶'), '閃光で妨害中(撃てない) ',
+      h('span', { class: 'lg decoy' }), 'デコイ(囮。敵には機体に見える) ',
+      h('span', { class: 'lg emp' }, 'ϟ'), 'EMP妨害中(鈍足・電子装備停止) ',
+      h('span', { class: 'lg shield' }), 'シールド(外からの射撃を止める)'),
     h('span', { class: 'muted', style: { fontSize: '11px' } }, 'ホイール: 拡大縮小 / ドラッグ: 移動 / クリック: 機体選択'),
   );
 
@@ -137,7 +144,7 @@ export function renderBattle(root: HTMLElement, session: Session, onFinished: ()
       const text =
         ev.kind === 'flash'
           ? `閃光炸裂: ${ev.blinded ?? 0}機を妨害`
-          : `${u ? u.name : ev.actor} ${SUPPORT_ITEMS[ev.item as 'smoke'].name}${ev.tag ? `(${TAG_JP[ev.tag] ?? ev.tag})` : ''}`;
+          : `${u ? u.name : ev.actor} ${ev.item === 'shield' ? MODULES.shield.name : SUPPORT_ITEMS[ev.item as 'smoke'].name}${ev.tag ? `(${TAG_JP[ev.tag] ?? ev.tag})` : ''}`;
       feed.unshift({ time, text, team: u?.team ?? null });
       if (feed.length > 6) feed.pop();
       sideDirty = true;
@@ -190,7 +197,7 @@ export function renderBattle(root: HTMLElement, session: Session, onFinished: ()
             h('td', { class: t === 'BLUE' ? 'blue' : 'red' }, u.alive ? '●' : '×'),
             h('td', {}, u.name),
             h('td', { class: 'muted' }, WEAPONS[u.weapon].name),
-            h('td', { class: 'muted', title: u.support !== 'none' ? `${SUPPORT_ITEMS[u.support].name} 残り${u.supportUses}回` : '' }, u.support !== 'none' ? `${SUPPORT_ITEMS[u.support].short}×${u.supportUses}` : ''),
+            h('td', { class: 'muted', title: u.support !== 'none' ? `${SUPPORT_ITEMS[u.support].name} 残り${u.supportUses}回` : '' }, [u.support !== 'none' ? `${SUPPORT_ITEMS[u.support].short}×${u.supportUses}` : '', u.module !== 'none' ? `${MODULES[u.module].short}×${u.moduleUses}` : ''].filter(Boolean).join(' ')),
             h('td', { style: { width: '60px' } }, h('div', { class: 'hpbar' }, h('div', { style: { width: `${f * 100}%`, background: f > 0.5 ? '#22c55e' : f > 0.25 ? '#eab308' : '#ef4444' } }))),
             h('td', { class: 'muted' }, u.alive ? (d ? d.action : '') : '撃破'),
           );

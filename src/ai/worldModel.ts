@@ -240,6 +240,8 @@ export class TeamWorld {
     this.danger.fill(0);
     const enemies = this.enemies;
     const fires = b.effects.filter((e) => e.kind === 'fire' && e.team === this.enemy);
+    // 味方の障壁: 外から入る射撃(弾・ビーム)を止める
+    const myShields = b.shields.filter((sh) => sh.team === this.team && sh.alive && sh.empTicks === 0);
     const fireDps = SUPPORT_ITEMS.molotov.dps ?? 0;
     for (let r = 0; r < m.rows; r += 2)
       for (let c = 0; c < m.cols; c += 2) {
@@ -257,6 +259,15 @@ export class TeamWorld {
           const los = b.canSee(e.x, e.y, x, y);
           let f = dist <= reach ? (los ? 1 : 0.3) : los ? 0.45 : 0.2;
           if (WEAPONS[e.weapon].kind === 'melee') f = dist <= reach + 20 ? 1 : 0.6 * (1 - (dist - reach) / (approach - reach + 1));
+          else if (myShields.length) {
+            for (const sh of myShields) {
+              const r2 = sh.radius * sh.radius;
+              if ((x - sh.x) ** 2 + (y - sh.y) ** 2 < r2 && (e.x - sh.x) ** 2 + (e.y - sh.y) ** 2 > r2) {
+                f *= 0.15;
+                break;
+              }
+            }
+          }
           d += em.dps * f;
         }
         for (const dep of this.perception.deployables.values()) {

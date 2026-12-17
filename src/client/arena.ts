@@ -16,9 +16,10 @@ export interface ArenaToggles {
 const hex = (c: string) => Phaser.Display.Color.HexStringToColor(c).color;
 const TEAM_COL: Record<TeamId, number> = { BLUE: hex(COLORS.blue), RED: hex(COLORS.red) };
 const TEAM_DARK: Record<TeamId, number> = { BLUE: hex(COLORS.blueDark), RED: hex(COLORS.redDark) };
-const ITEM_COL: Record<string, number> = { smoke: 0xe5e7eb, flash: 0xfef9c3, molotov: 0xf97316 };
-const ITEM_TEXT_COL: Record<string, string> = { smoke: '#e5e7eb', flash: '#fef08a', molotov: '#fb923c' };
-const ITEM_CALL: Record<string, string> = { smoke: 'スモーク!', flash: 'フラッシュ!', molotov: 'モロトフ!' };
+const ITEM_COL: Record<string, number> = { smoke: 0xe5e7eb, flash: 0xfef9c3, molotov: 0xf97316, decoy: 0xc084fc, emp: 0x22d3ee };
+const ITEM_TEXT_COL: Record<string, string> = { smoke: '#e5e7eb', flash: '#fef08a', molotov: '#fb923c', decoy: '#d8b4fe', emp: '#67e8f9', shield: '#a5f3fc' };
+const ITEM_CALL: Record<string, string> = { smoke: 'スモーク!', flash: 'フラッシュ!', molotov: 'モロトフ!', decoy: 'デコイ!', emp: 'EMP!', shield: 'シールド!' };
+const SHIELD_COL = 0x67e8f9;
 
 /**
  * 戦闘描画(Phaser)。スナップショットを受け取り、前回との間を補間して描く。
@@ -39,7 +40,8 @@ export class ArenaScene extends Phaser.Scene {
   private interval = 1000 / 30;
   private owners!: Uint8Array;
   private explosions: { x: number; y: number; r: number; t: number }[] = [];
-  private flashFx: { x: number; y: number; r: number; t: number }[] = [];
+  private flashFx: { x: number; y: number; r: number; t: number; emp: boolean }[] = [];
+  private decoyTexts = new Map<string, Phaser.GameObjects.Text>();
   /** 投擲時の吹き出し(観戦者向け) */
   private callouts: { id: string; text: string; color: string; t: number }[] = [];
   private calloutTexts: Phaser.GameObjects.Text[] = [];
@@ -200,15 +202,25 @@ export class ArenaScene extends Phaser.Scene {
         this.callouts.push({ id: owner, text: ITEM_CALL[g.item] ?? g.item, color: ITEM_TEXT_COL[g.item] ?? '#fff', t: now });
         this.onSupportEvent?.({ tick: s.tick, kind: 'throw', actor: owner, item: g.item, tag: g.tag });
       }
-    if (this.cur && !s.full && s.flashes.length) {
+    if (this.cur && !s.full && s.flashes.some((f) => !f.kind)) {
       const blindNow = s.units.filter((u) => u.blind && !this.cur!.units.find((p) => p.id === u.id)?.blind).length;
-      for (let k = 0; k < s.flashes.length; k++) this.onSupportEvent?.({ tick: s.tick, kind: 'flash', actor: null, item: 'flash', tag: '', blinded: blindNow });
+      for (const f of s.flashes) if (!f.kind) this.onSupportEvent?.({ tick: s.tick, kind: 'flash', actor: null, item: 'flash', tag: '', blinded: blindNow });
+    }
+    // 新しいシールド
+    if (this.cur && !s.full) {
+      const had = new Set(this.cur.shields.map((x) => x.id));
+      for (const sh of s.shields) {
+        if (had.has(sh.id)) continue;
+        const owner = sh.id.slice(0, sh.id.indexOf('~'));
+        this.callouts.push({ id: owner, text: ITEM_CALL.shield, color: ITEM_TEXT_COL.shield, t: now });
+        this.onSupportEvent?.({ tick: s.tick, kind: 'throw', actor: owner, item: 'shield', tag: 'shield-cover' });
+      }
     }
     this.prev = this.cur && !s.full ? this.cur : null;
     this.cur = s;
     this.curAt = now;
     for (const e of s.explosions) this.explosions.push({ ...e, t: now });
-    for (const f of s.flashes) this.flashFx.push({ x: f.x, y: f.y, r: f.r, t: now });
+    for (const f of s.flashes) this.flashFx.push({ x: f.x, y: f.y, r: f.r, t: now, emp: f.kind === 'emp' });
   }
 
   update(): void {
@@ -291,14 +303,87 @@ export class ArenaScene extends Phaser.Scene {
       o.lineStyle(1.5, TEAM_COL[gr.team], 1);
       o.strokeCircle(x, y - hgt, 4.5);
     }
-    // 閃光の炸裂
-    this.flashFx = this.flashFx.filter((e) => now - e.t < 500);
+    // 閃光・EMPの炸裂
+    this.flashFx = this.flashFx.filter((e) => now - e.t < (e.emp ? 700 : 500));
     for (const e of this.flashFx) {
+      if (e.emp) {
+        // EMP: 水色の電撃の輪が広がる
+        const k = (now - e.t) / 700;
+        o.lineStyle(3, ITEM_COL.emp, 1 - k);
+        o.strokeCircle(e.x, e.y, e.r * (0.2 + 0.8 * k));
+        o.lineStyle(1.5, ITEM_COL.emp, 0.8 * (1 - k));
+        o.strokeCircle(e.x, e.y, e.r);
+        for (let q = 0; q < 10; q++) {
+          const a = q * 0.63 + k * 2;
+          const r0 = e.r * 0.3;
+          const r1 = e.r * (0.3 + 0.7 * k);
+          o.lineBetween(e.x + Math.cos(a) * r0, e.y + Math.sin(a) * r0, e.x + Math.cos(a + 0.15) * r1, e.y + Math.sin(a + 0.15) * r1);
+        }
+        continue;
+      }
       const k = (now - e.t) / 500;
       o.fillStyle(0xffffff, 0.75 * (1 - k));
       o.fillCircle(e.x, e.y, e.r * (0.3 + 0.7 * k));
       o.lineStyle(3, 0xfef08a, 1 - k);
       o.strokeCircle(e.x, e.y, e.r);
+    }
+    // シールドの障壁: 水色の膜 + 陣営色の外周 + 耐久の弧(EMPで停止中は破線)
+    for (const sh of s.shields) {
+      const hpF = Math.max(0, sh.hp / sh.maxHp);
+      if (sh.emp) {
+        this.dashedCircle(o, sh.x, sh.y, sh.r, 0x94a3b8, 0.8, 2);
+        continue;
+      }
+      o.fillStyle(SHIELD_COL, 0.1 + 0.08 * Math.sin(t * 4));
+      o.fillCircle(sh.x, sh.y, sh.r);
+      o.lineStyle(2.5, SHIELD_COL, 0.85);
+      o.strokeCircle(sh.x, sh.y, sh.r);
+      o.lineStyle(2, TEAM_COL[sh.team], 0.9);
+      o.strokeCircle(sh.x, sh.y, sh.r + 3);
+      // 六角形の模様(色以外の手がかり)
+      o.lineStyle(1, SHIELD_COL, 0.35);
+      for (let q = 0; q < 6; q++) {
+        const a0 = (q * Math.PI) / 3;
+        const a1 = ((q + 1) * Math.PI) / 3;
+        o.lineBetween(sh.x + Math.cos(a0) * sh.r * 0.6, sh.y + Math.sin(a0) * sh.r * 0.6, sh.x + Math.cos(a1) * sh.r * 0.6, sh.y + Math.sin(a1) * sh.r * 0.6);
+      }
+      o.lineStyle(3, 0xffffff, 0.9);
+      o.beginPath();
+      o.arc(sh.x, sh.y, sh.r + 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * hpF);
+      o.strokePath();
+    }
+    // デコイ: 観戦者には正体を示す(半透明・破線・「囮」)。見破られた後はさらに薄く
+    const prevD = new Map(this.prev?.decoys.map((x) => [x.id, x]) ?? []);
+    const seenD = new Set<string>();
+    for (const d of s.decoys) {
+      seenD.add(d.id);
+      const q = prevD.get(d.id);
+      const x = q ? q.x + (d.x - q.x) * alpha : d.x;
+      const y = q ? q.y + (d.y - q.y) * alpha : d.y;
+      const a = d.revealed ? 0.3 : 0.6;
+      o.fillStyle(TEAM_COL[d.team], a);
+      o.fillCircle(x, y, 12);
+      this.dashedCircle(o, x, y, 12, ITEM_COL.decoy, d.revealed ? 0.5 : 1, 2);
+      let txt = this.decoyTexts.get(d.id);
+      if (!txt) {
+        txt = this.add.text(0, 0, '', { fontFamily: 'sans-serif', fontSize: '11px', fontStyle: 'bold', color: '#f5d0fe', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5).setDepth(7);
+        this.decoyTexts.set(d.id, txt);
+      }
+      txt.setText(d.revealed ? '囮×' : '囮').setPosition(x, y).setAlpha(d.revealed ? 0.6 : 1).setVisible(true);
+    }
+    for (const [id, txt] of this.decoyTexts) if (!seenD.has(id)) (txt.destroy(), this.decoyTexts.delete(id));
+    // EMPで妨害中の機体: 水色の火花
+    for (const u of s.units) {
+      if (!u.alive || !u.emp) continue;
+      const p = pos.get(u.id)!;
+      o.lineStyle(2, ITEM_COL.emp, 0.95);
+      for (let k = 0; k < 4; k++) {
+        const a = t * 6 + (k * Math.PI) / 2;
+        const x0 = p.x + Math.cos(a) * 14;
+        const y0 = p.y + Math.sin(a) * 14;
+        o.lineBetween(x0, y0, x0 + Math.cos(a + 1.2) * 6, y0 + Math.sin(a + 1.2) * 6);
+        o.lineBetween(x0 + Math.cos(a + 1.2) * 6, y0 + Math.sin(a + 1.2) * 6, p.x + Math.cos(a + 0.4) * 22, p.y + Math.sin(a + 0.4) * 22);
+      }
     }
     // 妨害中の機体: 白黄の放射線(目が眩んでいる)
     for (const u of s.units) {

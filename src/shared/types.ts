@@ -43,9 +43,9 @@ export type WeaponId =
   | 'mine';
 
 /** サブウェポン・支援装備スロット */
-export type SupportId = 'none' | 'smoke' | 'flash' | 'molotov';
+export type SupportId = 'none' | 'smoke' | 'flash' | 'molotov' | 'decoy' | 'emp';
 /** 特殊モジュールスロット */
-export type ModuleId = 'none';
+export type ModuleId = 'none' | 'shield';
 export type ThrownItem = Exclude<SupportId, 'none'>;
 
 export type TacticId =
@@ -231,6 +231,10 @@ export interface UnitState {
   supportState: SupportState;
   /** 光学センサー妨害の残りtick */
   blindTicks: number;
+  /** EMP妨害の残りtick(移動が鈍り、電子装備が止まる) */
+  empTicks: number;
+  /** 特殊モジュールの残り使用回数・再使用待ち */
+  moduleState: SupportState;
   stats: UnitStats;
 }
 
@@ -260,6 +264,44 @@ export interface GrenadeState {
   logIndex: number;
 }
 
+/** デコイ(敵の知覚に機体として映る囮) */
+export interface DecoyState {
+  id: string;
+  team: TeamId;
+  ownerId: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: number;
+  hpMilli: number;
+  maxHpMilli: number;
+  alive: boolean;
+  /** 敵に正体を見破られたか(近距離で確認・被弾) */
+  revealed: boolean;
+  ttl: number;
+  age: number;
+  logIndex: number;
+}
+
+/** シールドジェネレーターが張る障壁(外から入る敵の弾・ビームを止める) */
+export interface ShieldState {
+  id: string;
+  team: TeamId;
+  ownerId: string;
+  x: number;
+  y: number;
+  radius: number;
+  hpMilli: number;
+  maxHpMilli: number;
+  alive: boolean;
+  ttl: number;
+  age: number;
+  /** EMPで停止中の残りtick */
+  empTicks: number;
+  logIndex: number;
+}
+
 export type AreaEffectKind = 'smoke' | 'fire';
 
 /** 煙幕・炎上などの範囲効果 */
@@ -281,7 +323,7 @@ export interface AreaEffectState {
 /** 支援装備の使用記録(分析・検証用。シミュレーション結果には影響しない) */
 export interface SupportUseRecord {
   tick: number;
-  item: ThrownItem;
+  item: ThrownItem | 'shield';
   team: TeamId;
   ownerId: string;
   /** AIが付けた使用目的(例: smoke-push) */
@@ -302,6 +344,14 @@ export interface SupportUseRecord {
   displaced: number;
   /** スモーク: 射程内の敵→味方の射線を遮った量(本・秒) */
   screenLineSec: number;
+  /** デコイ: 敵がデコイを攻撃目標にしていた時間(機・秒)と、デコイが受けたダメージ */
+  decoyTargetSec: number;
+  decoyDamage: number;
+  /** EMP: 妨害した敵機・敵設置物の数 */
+  empUnits: number;
+  empDeployables: number;
+  /** シールド: 止めた敵の射撃ダメージ */
+  absorbed: number;
 }
 
 export type DeployableKind = 'drone' | 'turret' | 'mine';
@@ -325,6 +375,8 @@ export interface DeployableState {
   facing: number;
   /** 光学センサー妨害の残りtick */
   blindTicks: number;
+  /** EMP停止の残りtick */
+  empTicks: number;
 }
 
 export interface ProjectileState {
@@ -356,6 +408,10 @@ export type BattleEventType =
   | 'throw'
   | 'detonate'
   | 'blind'
+  | 'emp'
+  | 'decoy_revealed'
+  | 'shield_up'
+  | 'shield_down'
   | 'end';
 
 export interface BattleEvent {
@@ -459,6 +515,7 @@ export type AbilityCommand =
   | { type: 'deploy'; kind: DeployableKind }
   | { type: 'reload' }
   | { type: 'throw'; item: ThrownItem; x: number; y: number; tag?: string }
+  | { type: 'shield'; tag?: string }
   | null;
 
 export interface UnitCommand {

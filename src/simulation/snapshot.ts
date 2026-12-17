@@ -1,4 +1,4 @@
-import type { AreaEffectKind, BattleResult, DeployableKind, RoundSummary, ScoreState, SupportId, TeamId, ThrownItem, UnitSummary, WeaponId } from '../shared/types';
+import type { AreaEffectKind, BattleResult, DeployableKind, ModuleId, RoundSummary, ScoreState, SupportId, TeamId, ThrownItem, UnitSummary, WeaponId } from '../shared/types';
 import type { Battle } from './battle';
 
 /** 描画・通信用の軽量スナップショット(ローカル/オンライン共通) */
@@ -20,6 +20,33 @@ export interface UnitSnap {
   supportUses: number;
   /** 光学センサー妨害中か */
   blind: boolean;
+  /** EMP妨害中か */
+  emp: boolean;
+  module: ModuleId;
+  moduleUses: number;
+}
+
+export interface DecoySnap {
+  id: string;
+  team: TeamId;
+  /** 見た目の元になった機体 */
+  ownerId: string;
+  x: number;
+  y: number;
+  facing: number;
+  revealed: boolean;
+}
+
+export interface ShieldSnap {
+  id: string;
+  team: TeamId;
+  x: number;
+  y: number;
+  r: number;
+  hp: number;
+  maxHp: number;
+  life: number;
+  emp: boolean;
 }
 
 export interface GrenadeSnap {
@@ -81,7 +108,10 @@ export interface BattleSnapshot {
   explosions: { x: number; y: number; r: number }[];
   grenades: GrenadeSnap[];
   effects: EffectSnap[];
-  flashes: { x: number; y: number; r: number; team: TeamId }[];
+  /** フラッシュ・EMPの炸裂 */
+  flashes: { x: number; y: number; r: number; team: TeamId; kind?: 'emp' }[];
+  decoys: DecoySnap[];
+  shields: ShieldSnap[];
   score: ScoreState;
   /** 床面差分 [cellIndex, owner, ...](full=true なら全セルの所有者) */
   cells: number[];
@@ -127,6 +157,9 @@ export function makeSnapshot(b: Battle, opts: { full?: boolean; changed?: number
       support: u.support,
       supportUses: u.supportState.uses,
       blind: u.blindTicks > 0,
+      emp: u.empTicks > 0,
+      module: u.module,
+      moduleUses: u.moduleState.uses,
     })),
     deployables: b.deployables.map((d) => ({
       id: d.id,
@@ -145,6 +178,8 @@ export function makeSnapshot(b: Battle, opts: { full?: boolean; changed?: number
     grenades: b.grenades.map((g) => ({ id: g.id, item: g.item, team: g.team, x: r1(g.x), y: r1(g.y), sx: r1(g.sx), sy: r1(g.sy), tx: r1(g.tx), ty: r1(g.ty), tag: b.supportLog[g.logIndex]?.tag ?? '' })),
     effects: b.effects.map((e) => ({ id: e.id, kind: e.kind, team: e.team, x: r1(e.x), y: r1(e.y), r: r1(b.effectRadius(e)), life: Math.round((1 - e.age / e.ttl) * 100) / 100 })),
     flashes: b.flashes.slice(),
+    decoys: b.decoys.map((d) => ({ id: d.id, team: d.team, ownerId: d.ownerId, x: r1(d.x), y: r1(d.y), facing: Math.round(d.facing * 100) / 100, revealed: d.revealed })),
+    shields: b.shields.map((sh) => ({ id: sh.id, team: sh.team, x: r1(sh.x), y: r1(sh.y), r: sh.radius, hp: Math.round(sh.hpMilli / 100) / 10, maxHp: sh.maxHpMilli / 1000, life: Math.round((sh.ttl / Math.max(1, sh.ttl + sh.age)) * 100) / 100, emp: sh.empTicks > 0 })),
     score: { ...b.score, ownedCells: [...b.score.ownedCells] as [number, number], cumulativeCellTicks: [...b.score.cumulativeCellTicks] as [number, number] },
     cells,
     full: !!opts.full,

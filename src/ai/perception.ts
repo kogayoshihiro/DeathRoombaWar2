@@ -25,6 +25,8 @@ export interface Contact {
   seenBy: Set<string>;
   /** 各味方が最後に見たtick(共有なしの比較用) */
   seenByTick: Map<string, number>;
+  /** 実はデコイ(AIはこの値を参照しない。分析・テスト用) */
+  decoy?: boolean;
 }
 
 export interface KnownDeployable {
@@ -98,6 +100,35 @@ export class TeamPerception {
         c.lastSeenTick = b.tick;
       }
     }
+
+    // デコイ: 正体が分かるまで、投擲者と同じ外見の機体として認識される(全知の比較AIは騙されない)
+    const decoyAlive = new Set<string>();
+    if (!this.omniscient) {
+      for (const d of b.decoys) {
+        if (d.team === this.team || !d.alive || d.revealed) continue;
+        decoyAlive.add(d.id);
+        const owner = b.unitById.get(d.ownerId)!;
+        for (const a of allies) {
+          if (!b.unitCanSee(a, d.x, d.y)) continue;
+          this.visibleTo.get(a.id)!.add(d.id);
+          let c = this.contacts.get(d.id);
+          if (!c) {
+            c = { id: d.id, unitId: d.ownerId, ghost: { ...owner }, lastSeenTick: b.tick, visible: true, seenBy: new Set(), seenByTick: new Map(), decoy: true };
+            this.contacts.set(d.id, c);
+          }
+          c.visible = true;
+          c.seenBy.add(a.id);
+          c.seenByTick.set(a.id, b.tick);
+        }
+        const c = this.contacts.get(d.id);
+        if (c?.visible) {
+          // 見た目は投擲者そのもの(HP・装備・武器の状態)。位置と動きだけデコイ
+          Object.assign(c.ghost, owner, { id: d.id, x: d.x, y: d.y, vx: d.vx, vy: d.vy, facing: d.facing, alive: true, hpMilli: Math.max(owner.hpMilli, 1) });
+          c.lastSeenTick = b.tick;
+        }
+      }
+    }
+    for (const [id, c] of this.contacts) if (c.decoy && !decoyAlive.has(id)) this.contacts.delete(id);
 
     for (const [id, c] of this.contacts) {
       if (c.visible) continue;

@@ -1,5 +1,5 @@
-import { supportCost } from './equipment';
-import { STAT_KEYS, type SupportId, type TacticId, type UnitConfig, type WeaponId } from '../shared/types';
+import { moduleCost, supportCost } from './equipment';
+import { STAT_KEYS, type ModuleId, type SupportId, type TacticId, type UnitConfig, type WeaponId } from '../shared/types';
 import { COST_RULES, STAT_LEVEL_MIN, stepCost, upgradeCost } from './stats';
 import { WEAPONS } from './weapons';
 
@@ -14,21 +14,21 @@ export interface FormationPreset {
 
 type L = [number, number, number, number, number]; // speed, hp, attack, cleanRange, cleanRate
 
-function u(i: number, name: string, weapon: WeaponId, tactic: TacticId, l: L, support: SupportId = 'none'): UnitConfig {
+function u(i: number, name: string, weapon: WeaponId, tactic: TacticId, l: L, support: SupportId = 'none', module: ModuleId = 'none'): UnitConfig {
   return {
     id: `u${i}`,
     name,
     weapon,
     support,
-    module: 'none',
+    module,
     tactic,
     stats: { speed: l[0], hp: l[1], attack: l[2], cleanRange: l[3], cleanRate: l[4] },
     initialTarget: null,
   };
 }
 
-function preset(id: string, name: string, description: string, list: [string, WeaponId, TacticId, L, SupportId?][]): FormationPreset {
-  return { id, name, description, units: list.map((x, i) => u(i, x[0], x[1], x[2], x[3], x[4])) };
+function preset(id: string, name: string, description: string, list: [string, WeaponId, TacticId, L, SupportId?, ModuleId?][]): FormationPreset {
+  return { id, name, description, units: list.map((x, i) => u(i, x[0], x[1], x[2], x[3], x[4], x[5])) };
 }
 
 export const PRESETS: FormationPreset[] = [
@@ -146,6 +146,40 @@ export const PRESETS: FormationPreset[] = [
     ['SMG-M', 'smg', 'hunt', [2, 2, 1, 1, 1], 'molotov'],
     ['Sweep-S', 'none', 'clean', [3, 1, 1, 3, 2], 'smoke'],
   ]),
+  preset('shield_push', 'シールド前進', 'シールドを張った射撃機が長射程の射線の中で前進・清掃する(第2段)', [
+    ['AR-SH1', 'ar', 'assault', [3, 2, 2, 1, 1], 'none', 'shield'],
+    ['AR-SH2', 'ar', 'auto', [3, 3, 2, 1, 1], 'none', 'shield'],
+    ['SMG', 'smg', 'assault', [3, 2, 2, 1, 1]],
+    ['Sweeper', 'none', 'clean', [3, 1, 1, 3, 3]],
+    ['Mop', 'none', 'clean', [2, 1, 1, 2, 3]],
+  ]),
+  preset('emp_hunt', 'EMP追撃', 'EMPで距離を取る長射程や設置物を止め、高速の短射程機が詰める(第2段)', [
+    ['SMG-E1', 'smg', 'hunt', [4, 2, 2, 1, 1], 'emp'],
+    ['SMG-E2', 'smg', 'hunt', [4, 2, 2, 1, 1], 'emp'],
+    ['AR', 'ar', 'auto', [3, 3, 2, 1, 1]],
+    ['Sweeper', 'none', 'clean', [3, 1, 1, 3, 3]],
+    ['Mop', 'none', 'clean', [2, 1, 1, 2, 3]],
+  ]),
+  preset('decoy_feint', 'デコイ陽動', 'デコイで敵の射撃を逸らし、その間に攻める(第2段)', [
+    ['AR-D1', 'ar', 'auto', [3, 3, 2, 1, 1], 'decoy'],
+    ['SMG-D2', 'smg', 'flank', [4, 2, 2, 1, 1], 'decoy'],
+    ['AR', 'ar', 'assault', [3, 3, 2, 1, 1]],
+    ['Sweeper', 'none', 'clean', [3, 1, 1, 3, 3]],
+    ['Mop', 'none', 'clean', [2, 1, 1, 2, 3]],
+  ]),
+  preset('full_kit', '全機フル装備', '全機がサブ・支援装備とシールドを持つ(過剰使用の検証用、第2段)', [
+    ['AR-1', 'ar', 'auto', [2, 2, 2, 1, 1], 'smoke', 'shield'],
+    ['AR-2', 'ar', 'assault', [2, 2, 2, 1, 1], 'emp', 'shield'],
+    ['SMG', 'smg', 'assault', [2, 2, 1, 1, 1], 'flash', 'shield'],
+    ['Sweep', 'none', 'clean', [2, 1, 1, 2, 2], 'decoy', 'shield'],
+  ]),
+  preset('sr_shield', 'SR待ち+シールド', 'SR待ち型がシールドを持つ場合(対抗手段の対称性の確認用、第2段)', [
+    ['Snipe-1', 'sr', 'defend', [1, 2, 2, 1, 1], 'none', 'shield'],
+    ['Snipe-2', 'sr', 'kite', [1, 2, 2, 1, 1], 'none', 'shield'],
+    ['Snipe-3', 'sr', 'defend', [1, 3, 3, 1, 1]],
+    ['Clean-1', 'none', 'clean', [2, 1, 1, 3, 3]],
+    ['Clean-2', 'none', 'clean', [2, 1, 1, 3, 3]],
+  ]),
   preset('phase1', '基本4機(試作)', 'Phase1の固定編成: AR×2・ブレード・清掃機', [
     ['AR-1', 'ar', 'auto', [2, 2, 1, 1, 1]],
     ['AR-2', 'ar', 'auto', [2, 2, 1, 1, 1]],
@@ -154,7 +188,7 @@ export const PRESETS: FormationPreset[] = [
   ]),
 ];
 
-const unitCostOf = (u: UnitConfig) => COST_RULES.baseUnitCost + upgradeCost(u.stats) + WEAPONS[u.weapon].cost + supportCost(u.support);
+const unitCostOf = (u: UnitConfig) => COST_RULES.baseUnitCost + upgradeCost(u.stats) + WEAPONS[u.weapon].cost + supportCost(u.support) + moduleCost(u.module);
 
 /**
  * 予算超過の編成を、節約額が最大の1段階から順に下げて予算内に収める(強化費表の比較実験・プリセット再調整用)。

@@ -3,7 +3,7 @@ import { getMap } from '../data/maps';
 import { PRESETS } from '../data/presets';
 import { TACTICS, TACTIC_IDS } from '../data/rules';
 import { COST_RULES, STAT_DEFS, STAT_LEVEL_MAX, STAT_LEVEL_MIN, statValue, stepCost } from '../data/stats';
-import { MODULE_IDS, MODULE_LABEL, SUPPORT_IDS, SUPPORT_ITEMS, supportDef } from '../data/equipment';
+import { MODULE_IDS, MODULE_LABEL, MODULES, moduleDef, SUPPORT_IDS, SUPPORT_ITEMS, supportDef } from '../data/equipment';
 import { WEAPONS, WEAPON_IDS } from '../data/weapons';
 import { STAT_KEYS, otherTeam, type TeamId, type UnitConfig, type Vec2 } from '../shared/types';
 import { teamCost, unitCost, validateInitialTarget, validateTeam } from '../shared/validation';
@@ -168,10 +168,13 @@ export function renderFormation(root: HTMLElement, session: Session): () => void
     );
     const moduleSel = h(
       'select',
-      { title: '特殊モジュール(任意)', disabled: MODULE_IDS.length <= 1, onchange: (e: Event) => ((u.module = (e.target as HTMLSelectElement).value as UnitConfig['module']), changed()), onclick: (e: Event) => e.stopPropagation() },
-      ...MODULE_IDS.map((id) => h('option', { value: id, selected: id === (u.module ?? 'none') }, MODULE_LABEL[id])),
+      { title: '特殊モジュール(任意)', onchange: (e: Event) => ((u.module = (e.target as HTMLSelectElement).value as UnitConfig['module']), changed()), onclick: (e: Event) => e.stopPropagation() },
+      ...MODULE_IDS.map((id) =>
+        h('option', { value: id, selected: id === (u.module ?? 'none') }, id === 'none' ? 'なし' : `${MODULE_LABEL[id]} ×${MODULES[id].uses} (${MODULES[id].cost}pt)`),
+      ),
     );
     const sup = supportDef(u.support);
+    const mod = moduleDef(u.module);
     const tacticSel = h(
       'select',
       { onchange: (e: Event) => ((u.tactic = (e.target as HTMLSelectElement).value as UnitConfig['tactic']), changed()), onclick: (e: Event) => e.stopPropagation() },
@@ -203,8 +206,9 @@ export function renderFormation(root: HTMLElement, session: Session): () => void
       h('div', { class: 'muted', style: { fontSize: '11px', marginBottom: '4px' } }, w.description, w.recommendedTactics.length ? ` 推奨: ${w.recommendedTactics.map((t) => TACTICS[t].label).join('・')}` : ''),
       h('div', { class: 'row', style: { margin: '4px 0', flexWrap: 'wrap' } }, 'サブ・支援', supportSel, 'モジュール', moduleSel),
       sup
-        ? h('div', { class: 'muted', style: { fontSize: '11px', marginBottom: '4px' } }, `${sup.description}(範囲${sup.radius}・効果${sup.duration}s・投擲距離${sup.throwRange}・再使用${sup.cooldown}s)`)
+        ? h('div', { class: 'muted', style: { fontSize: '11px', marginBottom: '4px' } }, `${sup.description}(${sup.radius ? `範囲${sup.radius}・` : ''}効果${sup.duration}s・投擲距離${sup.throwRange}・再使用${sup.cooldown}s)`)
         : null,
+      mod ? h('div', { class: 'muted', style: { fontSize: '11px', marginBottom: '4px' } }, `${mod.description}(再使用${mod.cooldown}s)`) : null,
       ...statRows,
       h('div', { style: { marginTop: '4px', fontSize: '12px' } }, target),
     );

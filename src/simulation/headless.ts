@@ -40,6 +40,16 @@ export interface SupportMetrics {
   smoke: number;
   flash: number;
   molotov: number;
+  decoy: number;
+  emp: number;
+  shield: number;
+  /** デコイが敵の攻撃目標になっていた時間(機・秒)・受けたダメージ */
+  decoyTargetSec: number;
+  decoyDamage: number;
+  /** EMPで妨害した敵機・設置物 */
+  empHits: number;
+  /** シールドが止めたダメージ */
+  absorbed: number;
   /** 効果なし(閃光で誰も妨害せず/炎に敵が入らず/煙が射線を遮らず) */
   wasted: number;
   blinded: number;
@@ -63,7 +73,18 @@ function supportMetrics(battle: Battle, team: TeamId, ai: TacticalAI): SupportMe
   let wasted = 0;
   for (const r of recs) {
     tags.set(r.tag || 'manual', (tags.get(r.tag || 'manual') ?? 0) + 1);
-    const none = r.item === 'flash' ? r.blinded === 0 : r.item === 'molotov' ? r.fireDamage === 0 : r.screenLineSec === 0;
+    const none =
+      r.item === 'flash'
+        ? r.blinded === 0
+        : r.item === 'molotov'
+          ? r.fireDamage === 0
+          : r.item === 'decoy'
+            ? r.decoyTargetSec === 0 && r.decoyDamage === 0
+            : r.item === 'emp'
+              ? r.empUnits + r.empDeployables === 0
+              : r.item === 'shield'
+                ? r.absorbed === 0
+                : r.screenLineSec === 0;
     if (none && r.detonateTick !== null) wasted++;
   }
   const sum = (f: (r: (typeof recs)[number]) => number) => recs.reduce((s, r) => s + f(r), 0);
@@ -73,6 +94,13 @@ function supportMetrics(battle: Battle, team: TeamId, ai: TacticalAI): SupportMe
     smoke: recs.filter((r) => r.item === 'smoke').length,
     flash: recs.filter((r) => r.item === 'flash').length,
     molotov: recs.filter((r) => r.item === 'molotov').length,
+    decoy: recs.filter((r) => r.item === 'decoy').length,
+    emp: recs.filter((r) => r.item === 'emp').length,
+    shield: recs.filter((r) => r.item === 'shield').length,
+    decoyTargetSec: sum((r) => r.decoyTargetSec),
+    decoyDamage: sum((r) => r.decoyDamage),
+    empHits: sum((r) => r.empUnits + r.empDeployables),
+    absorbed: sum((r) => r.absorbed),
     wasted,
     blinded: sum((r) => r.blinded),
     followupDamage: sum((r) => r.followupDamage),

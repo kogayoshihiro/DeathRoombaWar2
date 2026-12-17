@@ -67,6 +67,18 @@ export interface GameRow {
   pushAdvB: number | null;
   tagsA: string;
   tagsB: string;
+  decoyA: number;
+  decoyB: number;
+  empA: number;
+  empB: number;
+  shieldA: number;
+  shieldB: number;
+  decoyTgtA: number;
+  decoyTgtB: number;
+  empHitsA: number;
+  empHitsB: number;
+  absorbedA: number;
+  absorbedB: number;
 }
 
 export interface MatchupSpec {
@@ -168,6 +180,18 @@ export function runGame(spec: MatchupSpec, seed: number, aIsBlue: boolean): Game
     pushAdvB: m.support[b].pushAdvance,
     tagsA: m.support[a].tags,
     tagsB: m.support[b].tags,
+    decoyA: m.support[a].decoy,
+    decoyB: m.support[b].decoy,
+    empA: m.support[a].emp,
+    empB: m.support[b].emp,
+    shieldA: m.support[a].shield,
+    shieldB: m.support[b].shield,
+    decoyTgtA: m.support[a].decoyTargetSec,
+    decoyTgtB: m.support[b].decoyTargetSec,
+    empHitsA: m.support[a].empHits,
+    empHitsB: m.support[b].empHits,
+    absorbedA: m.support[a].absorbed,
+    absorbedB: m.support[b].absorbed,
   };
 }
 

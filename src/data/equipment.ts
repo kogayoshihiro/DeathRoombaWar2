@@ -5,8 +5,8 @@ export type { ModuleId, SupportId } from '../shared/types';
 // 支援装備(サブウェポン・支援装備スロット)と特殊モジュールの定義。
 // 調整値は equipment.json にまとめ、コードには振る舞いだけを書く。
 
-export const SUPPORT_IDS: readonly SupportId[] = ['none', 'smoke', 'flash', 'molotov'];
-export const MODULE_IDS: readonly ModuleId[] = ['none'];
+export const SUPPORT_IDS: readonly SupportId[] = ['none', 'smoke', 'flash', 'molotov', 'decoy', 'emp'];
+export const MODULE_IDS: readonly ModuleId[] = ['none', 'shield'];
 
 export interface SupportItemDefinition {
   id: Exclude<SupportId, 'none'>;
@@ -39,6 +39,36 @@ export interface SupportItemDefinition {
   blindVision?: number;
   /** モロトフ: 毎秒ダメージ */
   dps?: number;
+  /** デコイ: 耐久 */
+  hp?: number;
+  /** デコイ: 着弾後に投擲方向へ進む速度と時間 */
+  driftSpeed?: number;
+  driftTime?: number;
+  /** デコイ: この距離以内で見られると正体が分かる */
+  revealRange?: number;
+  /** EMP: 移動速度の倍率 */
+  slowMul?: number;
+  description: string;
+}
+
+export interface ModuleDefinition {
+  id: Exclude<ModuleId, 'none'>;
+  name: string;
+  short: string;
+  slot: 'module';
+  cost: number;
+  uses: number;
+  cooldown: number;
+  /** 障壁の半径 */
+  radius: number;
+  /** 障壁の持続時間(秒) */
+  duration: number;
+  /** 障壁の耐久 */
+  hp: number;
+  /** 展開直後に射撃できない時間 */
+  deployTime: number;
+  /** 障壁が展開した機体に追従するか(false なら設置位置に固定) */
+  follow: boolean;
   description: string;
 }
 
@@ -58,6 +88,7 @@ export interface PerceptionConfig {
 export interface EquipmentConfig {
   perception: PerceptionConfig;
   items: Record<Exclude<SupportId, 'none'>, SupportItemDefinition>;
+  modules: Record<Exclude<ModuleId, 'none'>, ModuleDefinition>;
 }
 
 type Json = Record<string, unknown>;
@@ -76,11 +107,13 @@ function load(): EquipmentConfig {
   if (env) cfg = deepMerge(cfg, JSON.parse(env) as Json);
   const c = cfg as unknown as EquipmentConfig;
   for (const [id, it] of Object.entries(c.items)) (it as SupportItemDefinition).id = id as SupportItemDefinition['id'];
+  for (const [id, it] of Object.entries(c.modules)) (it as ModuleDefinition).id = id as ModuleDefinition['id'];
   return c;
 }
 
 export const EQUIPMENT: EquipmentConfig = load();
 export const SUPPORT_ITEMS = EQUIPMENT.items;
+export const MODULES = EQUIPMENT.modules;
 export const PERCEPTION = EQUIPMENT.perception;
 
 export function supportDef(id: SupportId | undefined): SupportItemDefinition | null {
@@ -91,8 +124,12 @@ export function supportCost(id: SupportId | undefined): number {
   return supportDef(id)?.cost ?? 0;
 }
 
-export function moduleCost(_id: ModuleId | undefined): number {
-  return 0;
+export function moduleDef(id: ModuleId | undefined): ModuleDefinition | null {
+  return id && id !== 'none' ? MODULES[id] ?? null : null;
+}
+
+export function moduleCost(id: ModuleId | undefined): number {
+  return moduleDef(id)?.cost ?? 0;
 }
 
 export const SUPPORT_LABEL: Record<SupportId, string> = {
@@ -100,5 +137,7 @@ export const SUPPORT_LABEL: Record<SupportId, string> = {
   smoke: SUPPORT_ITEMS.smoke.name,
   flash: SUPPORT_ITEMS.flash.name,
   molotov: SUPPORT_ITEMS.molotov.name,
+  decoy: SUPPORT_ITEMS.decoy.name,
+  emp: SUPPORT_ITEMS.emp.name,
 };
-export const MODULE_LABEL: Record<ModuleId, string> = { none: 'なし' };
+export const MODULE_LABEL: Record<ModuleId, string> = { none: 'なし', shield: MODULES.shield.name };

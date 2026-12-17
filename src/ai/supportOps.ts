@@ -1,4 +1,5 @@
-import { SUPPORT_ITEMS, type SupportItemDefinition } from '../data/equipment';
+import { MODULES, SUPPORT_ITEMS, type SupportItemDefinition } from '../data/equipment';
+import { WEAPONS } from '../data/weapons';
 import { ownerOf, type AbilityCommand, type ThrownItem, type UnitState, type Vec2 } from '../shared/types';
 import type { Battle } from '../simulation/battle';
 import type { TeamWorld } from './worldModel';
@@ -10,12 +11,28 @@ import type { TeamWorld } from './worldModel';
 //  - 焼夷排除(molotov-flush): 陣取る・清掃中・密集した敵に炎を置き、追い出された敵を味方が狙う
 //  - 煙幕援護(smoke-cover): 対抗できない長射程の敵に撃たれている味方と敵の間に煙を張る
 //  - 閃光防御(flash-defense): 近距離戦が不利な味方に迫る近接・短射程の敵を妨害
+//  - 囮誘引(decoy-lure): 味方を撃っている敵の射界の、味方から離れた位置にデコイを置き、射撃を逸らす間に味方が攻める
+//  - EMP減速(emp-slow): 距離を取ろうとする長射程の敵を鈍らせ、接近中の味方が追いつく
+//  - EMP無力化(emp-disable): タレット・地雷・子機・シールド・電子武装の敵が固まる所を止め、その間に味方が攻める
+//  - 障壁(shield-cover): 長射程の射撃を受ける味方(自機を含む)の位置にシールドを張る(特殊モジュール。作戦ではなく各機の判断)
 // 投擲者は射程と射線(投擲物が壁に当たらないこと)を確保してから投げる。
 // 過剰使用を避けるため、作戦ごとに成立条件(参加機数・影響する敵の数)と陣営内の再使用間隔を設ける。
 // teamOps=false の比較用AIは連携せず、各機が自分の状況だけで使う(solo)。
 // =====================================================================================
 
-export type OpKind = 'smoke-push' | 'smoke-cover' | 'flash-breach' | 'flash-defense' | 'molotov-flush' | 'molotov-deny' | 'solo' | 'reactive';
+export type OpKind =
+  | 'smoke-push'
+  | 'smoke-cover'
+  | 'flash-breach'
+  | 'flash-defense'
+  | 'molotov-flush'
+  | 'molotov-deny'
+  | 'decoy-lure'
+  | 'emp-slow'
+  | 'emp-disable'
+  | 'shield-cover'
+  | 'solo'
+  | 'reactive';
 
 export interface SupportOp {
   id: number;
@@ -74,6 +91,7 @@ export class SupportPlanner {
   readonly stats: OpStats = { planned: 0, thrown: 0, aborted: 0, byKind: {} };
   private nextId = 1;
   private lastStart = new Map<OpKind, number>();
+  private shieldPlanned: { x: number; y: number; tick: number }[] = [];
 
   constructor(host: PlannerHost, teamOps: boolean) {
     this.host = host;
@@ -198,6 +216,10 @@ export class SupportPlanner {
         return [...this.genFlashBreach(c), ...this.genFlashDefense(c)];
       case 'molotov':
         return this.genMolotov(c);
+      case 'decoy':
+        return this.genDecoy(c);
+      case 'emp':
+        return [...this.genEmpSlow(c), ...this.genEmpDisable(c)];
       default:
         return [];
     }
@@ -429,6 +451,163 @@ export class SupportPlanner {
     return out;
   }
 
+  /** 敵 e から味方が撃たれているか(射程内・射線あり) */
+  private threatened(e: UnitState, allies: UnitState[]): UnitState[] {
+    const em = this.w.metrics.get(e.id) ?? this.w.unitMetrics(this.b, e);
+    return allies.filter((a) => dist(a, e) <= em.range + 30 && this.b.canSee(e.x, e.y, a.x, a.y));
+  }
+
+  private genDecoy(c: UnitState): SupportOp[] {
+    const w = this.w;
+    const b = this.b;
+    const def = SUPPORT_ITEMS.decoy;
+    const out: SupportOp[] = [];
+    const allies = this.allies();
+    for (const e of w.perception.enemies()) {
+      if (!w.perception.contact(e.id)?.visible) continue;
+      const em = w.metrics.get(e.id) ?? w.unitMetrics(b, e);
+      if (!em.armed || em.dps <= 0 || em.range < 120) continue;
+      const hit = this.threatened(e, allies);
+      if (hit.length === 0) continue;
+      // 敵の射界の中で、味方から離れた位置(敵から見て味方と別方向)
+      const cx = hit.reduce((sum, a) => sum + a.x, 0) / hit.length;
+      const cy = hit.reduce((sum, a) => sum + a.y, 0) / hit.length;
+      const base = Math.atan2(cy - e.y, cx - e.x);
+      let best: Vec2 | null = null;
+      let bestS = -Infinity;
+      for (const da of [0.7, -0.7, 1.1, -1.1]) {
+        for (const f of [0.55, 0.75]) {
+          const p = this.snap({ x: e.x + Math.cos(base + da) * em.range * f, y: e.y + Math.sin(base + da) * em.range * f });
+          if (!p || !this.clearThrow(c, p, def) || !b.canSee(e.x, e.y, p.x, p.y)) continue;
+          const sep = Math.min(...hit.map((a) => dist(a, p)));
+          if (sep < 110) continue;
+          // 敵が近い方を狙いやすい(最寄りの目標を選ぶAIほど騙されやすい)
+          const sc = sep * 0.3 - dist(e, p) * 0.5;
+          if (sc > bestS) {
+            bestS = sc;
+            best = p;
+          }
+        }
+      }
+      if (!best) continue;
+      const members = allies.filter((a) => {
+        const am = w.metrics.get(a.id);
+        return am && am.armed && am.dps > 0 && dist(a, e) < am.range + 160;
+      });
+      const value = em.dps * 3 + hit.length * 12 + members.length * 8;
+      if (value < 30) continue;
+      out.push(this.newOp('decoy-lure', 'decoy', c, best, e.id, members.map((a) => a.id), value, `${e.id}の射撃を囮に逸らし${members.length}機で攻撃`, 'throw', 1.2));
+    }
+    return out;
+  }
+
+  private genEmpSlow(c: UnitState): SupportOp[] {
+    const w = this.w;
+    const b = this.b;
+    const def = SUPPORT_ITEMS.emp;
+    const out: SupportOp[] = [];
+    const allies = this.allies();
+    for (const e of w.perception.enemies()) {
+      const ct = w.perception.contact(e.id);
+      if (!ct?.visible) continue;
+      const em = w.metrics.get(e.id) ?? w.unitMetrics(b, e);
+      if (!em.armed || em.range < 200) continue;
+      // 射程で劣り、まだ届かない距離から詰めようとしている味方
+      const closers = allies.filter((a) => {
+        const am = w.metrics.get(a.id);
+        if (!am || !am.armed || am.range >= em.range - 40) return false;
+        const d = dist(a, e);
+        return d > am.range && d < am.range + 260;
+      });
+      if (closers.length === 0) continue;
+      const flight = dist(c, e) / def.throwSpeed;
+      const p = this.snap({ x: e.x + e.vx * flight, y: e.y + e.vy * flight });
+      if (!p || this.reachSec(c, p, def) > 0.4 || !this.clearThrow(c, p, def)) continue;
+      const hitN = w.perception.enemies().filter((o) => dist(o, p) <= def.radius * 0.85).length;
+      const value = em.value * 0.35 + em.dps * def.duration * 0.6 + closers.length * 10 + (hitN - 1) * 15;
+      if (value < 30) continue;
+      const op = this.newOp('emp-slow', 'emp', c, p, e.id, closers.map((a) => a.id), value, `距離を取る${e.id}を減速し${closers.length}機で接近`, 'throw', 1);
+      op.affected = [e.id];
+      out.push(op);
+    }
+    return out;
+  }
+
+  private genEmpDisable(c: UnitState): SupportOp[] {
+    const w = this.w;
+    const b = this.b;
+    const def = SUPPORT_ITEMS.emp;
+    // 電子装備の位置と価値
+    const pts: { p: Vec2; v: number; id: string }[] = [];
+    for (const d of w.perception.deployables.values()) pts.push({ p: d, v: d.kind === 'turret' ? 30 : 15, id: d.id });
+    for (const e of w.perception.enemies()) {
+      if (!w.perception.contact(e.id)?.visible) continue;
+      const k = WEAPONS[e.weapon].kind;
+      if (e.weapon === 'laser' || k === 'heal' || k === 'drone' || k === 'turret' || k === 'mine') pts.push({ p: e, v: 18, id: e.id });
+    }
+    for (const sh of b.shields) if (sh.team !== this.host.team && sh.alive) pts.push({ p: sh, v: 35, id: sh.id });
+    if (pts.length === 0) return [];
+    let best: { p: Vec2; v: number; ids: string[] } | null = null;
+    for (const cand of pts) {
+      const p = this.snap(cand.p);
+      if (!p || this.reachSec(c, p, def) > 0.6) continue;
+      const inside = pts.filter((q) => dist(q.p, p) <= def.radius * 0.85);
+      const v = inside.reduce((sum, q) => sum + q.v, 0);
+      if (!best || v > best.v) best = { p, v, ids: inside.map((q) => q.id) };
+    }
+    if (!best || best.v < 35) return [];
+    const allies = this.allies();
+    const members = allies.filter((a) => {
+      const am = w.metrics.get(a.id);
+      return am && am.armed && am.dps > 0 && dist(a, best!.p) < am.range + 140;
+    });
+    if (members.length === 0) return [];
+    const value = best.v * (1 + 0.2 * Math.min(3, members.length));
+    const op = this.newOp('emp-disable', 'emp', c, best.p, null, members.map((a) => a.id), value, `電子装備${best.ids.length}件を停止して${members.length}機で攻撃`, 'throw', 1.2);
+    op.affected = best.ids;
+    return [op];
+  }
+
+  /** 特殊モジュール(シールド)の展開判断。長射程の射撃を受けている味方(自機を含む)を守る */
+  shieldCommand(u: UnitState): AbilityCommand {
+    if (u.module !== 'shield' || u.moduleState.uses <= 0 || u.moduleState.cooldown > 0 || u.empTicks > 0) return null;
+    const w = this.w;
+    const b = this.b;
+    const def = MODULES.shield;
+    // 既に味方の障壁の中・同じtickに近くの味方が張るなら張らない
+    if (b.shields.some((sh) => sh.team === u.team && sh.alive && dist(sh, u) < sh.radius * 0.7)) return null;
+    if (this.shieldPlanned.some((p) => p.tick === b.tick && dist(p, u) < def.radius)) return null;
+    const near = this.allies().filter((a) => dist(a, u) <= def.radius * 0.85);
+    let protectedN = 0;
+    let threat = 0;
+    for (const a of near) {
+      for (const e of w.perception.enemies()) {
+        if (!w.perception.contact(e.id)?.visible) continue;
+        const k = WEAPONS[e.weapon].kind;
+        if (k !== 'gun' && k !== 'beam') continue;
+        const em = w.metrics.get(e.id) ?? w.unitMetrics(b, e);
+        const d = dist(a, e);
+        // 障壁の外から撃ってくる敵だけが対象(近すぎる敵は中に入ってくる)
+        if (d < def.radius + 40 || d > em.range + 20 || !b.canSee(e.x, e.y, a.x, a.y)) continue;
+        threat += em.dps;
+        protectedN++;
+        break;
+      }
+    }
+    if (protectedN === 0) return null;
+    const dangerNow = w.dangerAt(u.x, u.y);
+    const value = threat * 2 + protectedN * 12 + dangerNow * 0.3;
+    if (value < 45) return null;
+    this.stats.planned++;
+    this.stats.thrown++;
+    const k = (this.stats.byKind['shield-cover'] ??= { planned: 0, thrown: 0 });
+    k.planned++;
+    k.thrown++;
+    this.shieldPlanned = this.shieldPlanned.filter((p) => p.tick === b.tick);
+    this.shieldPlanned.push({ x: u.x, y: u.y, tick: b.tick });
+    return { type: 'shield', tag: 'shield-cover' };
+  }
+
   // ------------------------------------------------------------------ 実行(毎tick)
 
   /** 作戦の進行(投擲・着弾の検出)。毎tick、機体の行動決定より前に呼ぶ */
@@ -473,7 +652,8 @@ export class SupportPlanner {
           const def = SUPPORT_ITEMS[op.item];
           op.phase = 'exec';
           const bloom = op.item === 'smoke' ? Math.round((def.bloomTime ?? 0.5) * b.tickRate) : 0;
-          op.execUntil = b.tick + Math.round(def.duration * b.tickRate * (op.item === 'flash' ? 0.9 : op.item === 'molotov' ? 0.6 : 0.85)) + bloom;
+          const frac = op.item === 'flash' ? 0.9 : op.item === 'molotov' ? 0.6 : op.item === 'decoy' ? 0.5 : op.item === 'emp' ? 0.9 : 0.85;
+          op.execUntil = b.tick + Math.round(def.duration * b.tickRate * frac) + bloom;
           op.point = { x: rec.x, y: rec.y };
           const t = op.targetId ? this.w.perception.ghost(op.targetId) : null;
           if (t && op.kind === 'smoke-push') op.distAtExec = this.meanDist(op.members, t);
@@ -548,9 +728,14 @@ export class SupportPlanner {
       if (w.dangerAt(u.x, u.y) < 20) return null;
       const f = Math.min(80, nd * 0.4);
       p = this.snap({ x: u.x + ((near.x - u.x) / nd) * f, y: u.y + ((near.y - u.y) / nd) * f });
-    } else if (def.id === 'flash') {
+    } else if (def.id === 'flash' || def.id === 'emp') {
       if (nd > 220) return null;
       p = { x: near.x, y: near.y };
+    } else if (def.id === 'decoy') {
+      // 自分から横へ離れた位置に置く
+      if (w.dangerAt(u.x, u.y) < 20) return null;
+      const ang = Math.atan2(near.y - u.y, near.x - u.x) + Math.PI / 2;
+      p = this.snap({ x: u.x + Math.cos(ang) * 140, y: u.y + Math.sin(ang) * 140 });
     } else {
       p = { x: near.x + near.vx * (nd / def.throwSpeed), y: near.y + near.vy * (nd / def.throwSpeed) };
     }
@@ -618,6 +803,13 @@ export class SupportPlanner {
       } else if (op.item === 'molotov' && op.phase === 'exec' && (op.affected.includes(e.id) || e.id === op.targetId)) {
         bonus += member ? 35 : 15;
         riskMul = Math.min(riskMul, 0.8);
+      } else if (op.kind === 'decoy-lure' && op.phase === 'exec' && e.id === op.targetId) {
+        // 目標が囮を撃っている間に攻める
+        bonus += member ? 35 : 15;
+        riskMul = Math.min(riskMul, 0.6);
+      } else if (op.item === 'emp' && op.phase === 'exec' && (op.affected.includes(e.id) || e.id === op.targetId)) {
+        bonus += member ? 40 : 15;
+        riskMul = Math.min(riskMul, 0.7);
       }
     }
     return { bonus, riskMul };

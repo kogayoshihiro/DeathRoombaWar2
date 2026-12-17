@@ -12,11 +12,11 @@ import { idle, makeBattle, place, scripted, steps, unit } from './helpers';
 
 // Phase 6: 支援装備(スモーク・フラッシュ・モロトフ)と、AIの知覚・連携
 
-const throwCmd = (item: 'smoke' | 'flash' | 'molotov', x: number, y: number): Partial<UnitCommand> => ({ ability: { type: 'throw', item, x, y } });
+const throwCmd = (item: 'smoke' | 'flash' | 'molotov' | 'decoy' | 'emp', x: number, y: number): Partial<UnitCommand> => ({ ability: { type: 'throw', item, x, y } });
 
 function addSmoke(b: Battle, x: number, y: number, team: TeamId = 'BLUE'): AreaEffectState {
   const e: AreaEffectState = { id: `test~e${b.effects.length}`, kind: 'smoke', team, ownerId: team === 'BLUE' ? 'B0' : 'R0', x, y, radius: SUPPORT_ITEMS.smoke.radius, age: 1000, ttl: 100000, logIndex: 0 };
-  b.supportLog.push({ tick: 0, item: 'smoke', team, ownerId: e.ownerId, tag: 'test', x, y, detonateTick: 0, blinded: 0, followupDamage: 0, fireDamage: 0, enemiesInside: 0, displaced: 0, screenLineSec: 0 });
+  b.supportLog.push({ tick: 0, item: 'smoke', team, ownerId: e.ownerId, tag: 'test', x, y, detonateTick: 0, blinded: 0, followupDamage: 0, fireDamage: 0, enemiesInside: 0, displaced: 0, screenLineSec: 0, decoyTargetSec: 0, decoyDamage: 0, empUnits: 0, empDeployables: 0, absorbed: 0 });
   b.effects.push(e);
   return e;
 }
