@@ -80,6 +80,8 @@ export interface PlannerHost {
 
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+/** 実験用: 作戦による攻撃評価の補正の強さ(ROOMBA_OPS_ATTACK_MOD、既定 1) */
+const ATTACK_MOD_SCALE = Number((typeof process !== 'undefined' && process.env?.ROOMBA_OPS_ATTACK_MOD) || 1);
 const MAX_ACTIVE_OPS = 2;
 const KIND_GAP_SEC = 2.5;
 
@@ -786,6 +788,12 @@ export class SupportPlanner {
 
   /** 攻撃評価への補正(作戦の目標・妨害中の敵) */
   attackMod(u: UnitState, e: UnitState): { bonus: number; riskMul: number } {
+    const r = this.attackModRaw(u, e);
+    if (ATTACK_MOD_SCALE === 1) return r;
+    return { bonus: r.bonus * ATTACK_MOD_SCALE, riskMul: 1 - (1 - r.riskMul) * ATTACK_MOD_SCALE };
+  }
+
+  private attackModRaw(u: UnitState, e: UnitState): { bonus: number; riskMul: number } {
     let bonus = 0;
     let riskMul = 1;
     for (const op of this.ops) {
