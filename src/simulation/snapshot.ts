@@ -84,6 +84,8 @@ export interface DeployableSnap {
   hp: number;
   maxHp: number;
   armed: boolean;
+  /** EMPで停止中 */
+  emp?: boolean;
 }
 
 export interface ProjectileSnap {
@@ -170,6 +172,7 @@ export function makeSnapshot(b: Battle, opts: { full?: boolean; changed?: number
       hp: Math.round(d.hpMilli / 100) / 10,
       maxHp: d.maxHpMilli / 1000,
       armed: d.armed,
+      emp: d.empTicks > 0 || undefined,
     })),
     projectiles: b.projectiles.map((p) => ({ id: p.id, team: p.team, x: r1(p.x), y: r1(p.y), vx: r1(p.vx), vy: r1(p.vy), weapon: p.weapon })),
     beams: b.beams.slice(),

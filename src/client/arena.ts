@@ -372,6 +372,14 @@ export class ArenaScene extends Phaser.Scene {
       txt.setText(d.revealed ? '囮×' : '囮').setPosition(x, y).setAlpha(d.revealed ? 0.6 : 1).setVisible(true);
     }
     for (const [id, txt] of this.decoyTexts) if (!seenD.has(id)) (txt.destroy(), this.decoyTexts.delete(id));
+    // EMPで停止中の設置物: 水色の×
+    for (const d of s.deployables) {
+      if (!d.emp) continue;
+      o.lineStyle(2, ITEM_COL.emp, 0.9 + 0.1 * Math.sin(t * 10));
+      o.strokeCircle(d.x, d.y, 13);
+      o.lineBetween(d.x - 7, d.y - 7, d.x + 7, d.y + 7);
+      o.lineBetween(d.x - 7, d.y + 7, d.x + 7, d.y - 7);
+    }
     // EMPで妨害中の機体: 水色の火花
     for (const u of s.units) {
       if (!u.alive || !u.emp) continue;
