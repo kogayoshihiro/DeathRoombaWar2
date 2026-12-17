@@ -26,9 +26,19 @@ function loadConfig(): MatchConfig {
   return { ...DEFAULT_MATCH_CONFIG, mapList: [...MAP_IDS] };
 }
 
+/** ビルド時に指定したオンライン対戦サーバー(VITE_SERVER_URL)。静的ホスティング(Firebase Hosting 等)で公開する時に使う */
+export const BUILD_SERVER_URL: string = ((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_SERVER_URL ?? '').trim();
+
+/** ローカル開発中か(同じマシンで npm run server を起動している想定) */
+export function isLocalHost(): boolean {
+  return !location.hostname || location.hostname === 'localhost' || location.hostname === '127.0.0.1' || /^192\.168\.|^10\./.test(location.hostname);
+}
+
+/** オンライン対戦サーバーの接続先: URL の ?server= → ビルド時の VITE_SERVER_URL → 同じホストの 8787 番 */
 export function defaultServerUrl(): string {
   const q = new URLSearchParams(location.search).get('server');
   if (q) return q;
+  if (BUILD_SERVER_URL) return BUILD_SERVER_URL;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   return `${proto}://${location.hostname || 'localhost'}:8787`;
 }
@@ -166,7 +176,10 @@ export function renderLobby(root: HTMLElement, actions: LobbyActions): () => voi
             saveName();
             actions.joinRoom(codeIn.value.trim().toUpperCase(), server.value, nameIn.value);
           } }, '参加')),
-          h('div', { class: 'muted', style: { fontSize: '12px' } }, 'サーバーは npm run server で起動します(既定ポート 8787)。'),
+          h('div', { class: 'muted', style: { fontSize: '12px' } },
+            BUILD_SERVER_URL || isLocalHost()
+              ? 'サーバーは npm run server で起動します(既定ポート 8787)。'
+              : 'このページにはオンライン対戦サーバーが設定されていません。サーバーのURL(wss://…)を入力してください。CPU対戦・AI観戦はサーバーなしで遊べます。'),
         ),
       ),
     ),

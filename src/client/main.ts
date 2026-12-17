@@ -5,7 +5,7 @@ import { renderBattle } from './battleView';
 import { configSummary, h, toast } from './draw';
 import { renderFormation } from './formation';
 import { LocalSession } from './localSession';
-import { renderLobby } from './lobby';
+import { defaultServerUrl, renderLobby } from './lobby';
 import { OnlineSession } from './onlineSession';
 import { renderMatchResult, renderRoundResult } from './resultView';
 import type { Session } from './session';
@@ -145,7 +145,7 @@ const resume = OnlineSession.resumeInfo();
 if (resume && (!roomParam || roomParam === resume.code)) {
   start(OnlineSession.reconnect(resume.server, resume.code, resume.token));
 } else if (roomParam) {
-  start(OnlineSession.join(params.get('server') ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:8787`, localStorage.getItem('roomba-arena.name') ?? 'Player', roomParam.toUpperCase()));
+  start(OnlineSession.join(defaultServerUrl(), localStorage.getItem('roomba-arena.name') ?? 'Player', roomParam.toUpperCase()));
 } else {
   show('lobby', () => renderLobby(app, lobbyActions));
 }
