@@ -1244,6 +1244,11 @@ export class TacticalAI implements TeamController {
     if (wd.kind === 'melee') return { goal: { x: e.x, y: e.y }, direct: los && d < 90 ? { x: (e.x - u.x) / d, y: (e.y - u.y) / d } : null, speedF: 1 };
     const pref = wd.kind === 'drone' ? 200 : me.preferredRange;
     const em = w.metrics.get(e.id) ?? w.unitMetrics(b, e);
+    // 煙幕の中の見えない敵: 射撃武器で煙に入ると至近距離の撃ち合いになり、射程の利を捨てる。
+    // 自分が煙の外にいて射程が敵以上なら、煙の縁を見張って出てくるのを待つ
+    if (!los && !b.inSmoke(u.x, u.y) && b.inSmoke(e.x, e.y, 12) && me.range >= em.range - 10 && d < me.range + 60) {
+      return { goal: null, direct: { x: 0, y: 0 }, speedF: 1 };
+    }
     if (!los || d > pref + 30) return { goal: { x: e.x, y: e.y }, direct: null, speedF: 1 };
     const enemyShorter = em.range + 20 < me.range || WEAPONS[e.weapon].kind === 'melee';
     const reloading = u.weaponState.reloadTimer > 0;

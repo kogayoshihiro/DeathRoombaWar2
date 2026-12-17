@@ -256,6 +256,16 @@ export class Battle {
     return false;
   }
 
+  /** 点が煙幕の中にあるか(余白 margin を含む) */
+  inSmoke(x: number, y: number, margin = 0): boolean {
+    for (const e of this.effects) {
+      if (e.kind !== 'smoke') continue;
+      const r = this.effectRadius(e) + margin;
+      if ((x - e.x) * (x - e.x) + (y - e.y) * (y - e.y) < r * r) return true;
+    }
+    return false;
+  }
+
   /** 視線が通るか(壁と煙幕)。距離は見ない */
   canSee(ax: number, ay: number, bx: number, by: number): boolean {
     return this.map.lineOfSight(ax, ay, bx, by) && !this.smokeBlocks(ax, ay, bx, by);

@@ -1,3 +1,5 @@
+// 1試合の経過を表示する(支援装備の投擲・炸裂・妨害・撃破と、2秒ごとの各機の行動)。
+//   npx tsx scripts/trace.ts <編成A(BLUE)> <編成B(RED)> <map> [seed] [aiA] [aiB]
 import { createControllers } from '../src/ai';
 import { getMap } from '../src/data/maps';
 import { clonePresetUnits } from '../src/data/presets';
@@ -12,7 +14,7 @@ while (!battle.result) {
     const e = battle.events[ev];
     if (['kill', 'throw', 'detonate', 'blind'].includes(e.type)) console.log((e.tick / 30).toFixed(1), e.type, e.actor, e.target, typeof e.value === 'number' ? e.value.toFixed(1) : e.value);
   }
-  if (battle.tick % 60 === 0) {
+  if (battle.tick % Number(process.env.TRACE_EVERY ?? 60) === 0) {
     const line = battle.units.filter((u) => u.alive).map((u) => {
       const d = ctrl[u.team].debugFor(u.id);
       return `${u.id}(${u.x.toFixed(0)},${u.y.toFixed(0)} ${Math.round(u.hpMilli / 1000)}hp ${d?.action ?? ''})`;

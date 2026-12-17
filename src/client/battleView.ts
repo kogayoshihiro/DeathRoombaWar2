@@ -30,6 +30,7 @@ export const TAG_JP: Record<string, string> = {
   'molotov-flush': '焼夷排除',
   'molotov-deny': '焼夷妨害',
   solo: '単独使用',
+  reactive: '緊急使用',
 };
 
 /**

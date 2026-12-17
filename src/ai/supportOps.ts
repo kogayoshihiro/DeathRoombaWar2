@@ -15,7 +15,7 @@ import type { TeamWorld } from './worldModel';
 // teamOps=false の比較用AIは連携せず、各機が自分の状況だけで使う(solo)。
 // =====================================================================================
 
-export type OpKind = 'smoke-push' | 'smoke-cover' | 'flash-breach' | 'flash-defense' | 'molotov-flush' | 'molotov-deny' | 'solo';
+export type OpKind = 'smoke-push' | 'smoke-cover' | 'flash-breach' | 'flash-defense' | 'molotov-flush' | 'molotov-deny' | 'solo' | 'reactive';
 
 export interface SupportOp {
   id: number;
@@ -257,17 +257,20 @@ export class SupportPlanner {
       let bestP: Vec2 | null = null;
       let bestCov = 0;
       // 目標に近いほど広い角度を遮れるが、投擲役が射程に入るまで前に出ると撃たれる
+      // 煙を目標の上に置くと、煙の中で至近距離の撃ち合いになる(単発火力の高い長射程が有利)。
+      // 煙の向こう側の縁から味方の射程内に出られる距離に置く
+      const minRange = Math.min(...pushers.map((a) => w.metrics.get(a.id)!.range));
       for (const [f, da] of [
-        [110, 0],
         [160, 0],
-        [220, 0],
+        [200, 0],
+        [240, 0],
         [290, 0],
-        [160, 0.35],
-        [160, -0.35],
+        [200, 0.35],
+        [200, -0.35],
       ] as const) {
         const p0 = { x: t.x + Math.cos(base + da) * f, y: t.y + Math.sin(base + da) * f };
         const p = this.snap(p0);
-        if (!p || dist(p, t) < 70) continue;
+        if (!p || dist(p, t) < def.radius + 60 || dist(p, t) - def.radius * 0.6 > minRange) continue;
         if (this.reachSec(c, p, def) > 0.6) continue;
         let cov = this.coverage(t, group, p, def.radius * 0.9);
         // 投擲役が目標の射程内まで出る必要があるなら割り引く
@@ -510,13 +513,19 @@ export class SupportPlanner {
       this.stats.byKind[op.kind].thrown++;
       return { type: 'throw', item: op.item, x: op.point.x, y: op.point.y, tag: op.kind };
     }
-    if (this.teamOps) return null;
-    return this.soloThrow(u, def);
+    if (this.teamOps) {
+      // 作戦に組み込まれていない機体は、目前の脅威に対してだけ反射的に使う(作戦の邪魔をしない)
+      if (this.ops.some((o) => o.thrower === u.id || (o.members.includes(u.id) && o.phase !== 'exec'))) return null;
+      if (this.ops.some((o) => o.item === u.support && o.phase !== 'done' && this.b.tick - o.created < 3 * this.b.tickRate)) return null;
+      return this.soloThrow(u, def, true);
+    }
+    return this.soloThrow(u, def, false);
   }
 
   /** 連携なしの単独使用(比較用AI) */
-  private soloThrow(u: UnitState, def: SupportItemDefinition): AbilityCommand {
+  private soloThrow(u: UnitState, def: SupportItemDefinition, reactive: boolean): AbilityCommand {
     const w = this.w;
+    const tag = reactive ? 'reactive' : 'solo';
     let near: UnitState | null = null;
     let nd = Infinity;
     for (const e of w.perception.enemies(u.id)) {
@@ -529,6 +538,12 @@ export class SupportPlanner {
     }
     if (!near || nd > def.throwRange - 10) return null;
     let p: Vec2 | null = null;
+    if (reactive) {
+      // 反射的使用は自分が実際に危ない時だけ(過剰使用の抑制)
+      const um = w.metrics.get(u.id);
+      if (!um || w.dangerAt(u.x, u.y) < 20 || um.hp > um.maxHp * 0.75) return null;
+      if (def.id === 'molotov' && nd > 160) return null;
+    }
     if (def.id === 'smoke') {
       if (w.dangerAt(u.x, u.y) < 20) return null;
       const f = Math.min(80, nd * 0.4);
@@ -542,10 +557,10 @@ export class SupportPlanner {
     if (!p || !this.clearThrow(u, p, def)) return null;
     this.stats.planned++;
     this.stats.thrown++;
-    const k = (this.stats.byKind.solo ??= { planned: 0, thrown: 0 });
+    const k = (this.stats.byKind[tag] ??= { planned: 0, thrown: 0 });
     k.planned++;
     k.thrown++;
-    return { type: 'throw', item: def.id, x: p.x, y: p.y, tag: 'solo' };
+    return { type: 'throw', item: def.id, x: p.x, y: p.y, tag };
   }
 
   /** 投擲者・連携機の移動目標の上書き */
@@ -562,24 +577,23 @@ export class SupportPlanner {
     for (const op of this.ops) {
       if (!op.members.includes(u.id)) continue;
       const tgt = op.targetId ? this.w.perception.ghost(op.targetId) ?? b.unitById.get(op.targetId) ?? null : null;
-      if (op.kind === 'flash-breach' && (op.phase === 'stage' || op.phase === 'throw' || op.phase === 'thrown') && tgt) {
-        // 交戦距離の手前で待機し、閃光を待つ
+      if (op.kind === 'flash-breach' && op.phase === 'stage' && tgt) {
+        // 交戦距離の外にいる突入役は目標へ寄せる(射程内では通常の位置取りに任せる。足を止めると撃たれる)
         const mm = this.w.metrics.get(u.id);
-        if (!mm) continue;
-        const d = dist(u, tgt);
-        const hold = mm.range * 0.95 + 10;
-        if (d <= hold) return { goal: { x: u.x, y: u.y }, speedF: 0.2, attackTarget: tgt.id };
-        return { goal: { x: tgt.x, y: tgt.y }, speedF: 1, attackTarget: null };
+        if (mm && dist(u, tgt) > mm.range * 1.05 + 20) return { goal: { x: tgt.x, y: tgt.y }, speedF: 1, attackTarget: tgt.id };
       }
       if (op.kind === 'smoke-push' && (op.phase === 'throw' || op.phase === 'thrown') && tgt && op.thrower !== u.id) {
         // 煙が広がるまでは目標の射程の外で待つ(射程内にいれば足を止めて撃ち合う)
         const tm = this.w.metrics.get(tgt.id);
-        if (tm && dist(u, tgt) < tm.range + 60) return { goal: { x: u.x, y: u.y }, speedF: 0, attackTarget: null };
+        if (tm && dist(u, tgt) < tm.range + 60 && dist(u, tgt) > tm.range - 10) return { goal: { x: u.x, y: u.y }, speedF: 0, attackTarget: null };
       }
       if (op.kind === 'smoke-push' && op.phase === 'exec' && tgt) {
         // 煙の中を通って接近する: 煙より遠くにいる間は煙へ向かう
-        const dp = dist(u, op.point);
-        if (dist(u, tgt) > dist(op.point, tgt) + 10 && dp > 18) return { goal: op.point, speedF: 1, attackTarget: null };
+        // 煙の中心の目標側(向こう側の縁の手前)まで進み、そこから射程内の目標を撃つ
+        const r = SUPPORT_ITEMS.smoke.radius * 0.45;
+        const dpt = Math.max(1, dist(op.point, tgt));
+        const exit = { x: op.point.x + ((tgt.x - op.point.x) / dpt) * r, y: op.point.y + ((tgt.y - op.point.y) / dpt) * r };
+        if (dist(u, tgt) > dist(exit, tgt) + 10 && dist(u, exit) > 18) return { goal: exit, speedF: 1, attackTarget: tgt.id };
       }
     }
     return null;

@@ -15,7 +15,8 @@
     "headless": "tsx scripts/headless.ts",
     "bench": "tsx scripts/bench.ts",
     "gen:maps": "tsx scripts/gen-maps.ts",
-    "bench:report": "tsx scripts/bench-report.ts"
+    "bench:report": "tsx scripts/bench-report.ts",
+    "trace": "tsx scripts/trace.ts"
   },
   "dependencies": {
     "phaser": "^3.90.0",
