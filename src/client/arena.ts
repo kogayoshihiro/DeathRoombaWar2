@@ -393,6 +393,26 @@ export class ArenaScene extends Phaser.Scene {
         o.lineBetween(x0 + Math.cos(a + 1.2) * 6, y0 + Math.sin(a + 1.2) * 6, p.x + Math.cos(a + 0.4) * 22, p.y + Math.sin(a + 0.4) * 22);
       }
     }
+    // SRの照準: 目標への照準線(照準が進むほど濃く)と機体の周りの進み具合の弧。完了すると銃口が光る
+    for (const u of s.units) {
+      if (!u.alive || !u.aim) continue;
+      const p = pos.get(u.id)!;
+      const tp = u.aimTarget ? pos.get(u.aimTarget) ?? s.decoys.find((d) => d.id === u.aimTarget) : undefined;
+      const done = u.aim >= 1;
+      if (tp) {
+        o.lineStyle(done ? 2 : 1.5, done ? 0xfde047 : TEAM_COL[u.team], 0.3 + 0.6 * u.aim);
+        o.lineBetween(p.x, p.y, tp.x, tp.y);
+      }
+      o.lineStyle(2.5, done ? 0xfde047 : 0xffffff, 0.9);
+      o.beginPath();
+      o.arc(p.x, p.y, 17, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, u.aim), false);
+      o.strokePath();
+      if (done) {
+        const a = u.facing;
+        o.fillStyle(0xfef9c3, 0.6 + 0.4 * Math.sin(t * 20));
+        o.fillCircle(p.x + Math.cos(a) * 14, p.y + Math.sin(a) * 14, 3.5);
+      }
+    }
     // 妨害中の機体: 白黄の放射線(目が眩んでいる)
     for (const u of s.units) {
       if (!u.alive || !u.blind) continue;

@@ -1,4 +1,5 @@
-import { getMap } from '../src/data/maps';
+import type { MapDefinition } from '../src/shared/types';
+import testArena from './fixtures/test_arena.json';
 import { Battle, type BattleSetup, type TeamController } from '../src/simulation/battle';
 import type { StatLevels, TeamId, UnitCommand, UnitConfig, WeaponId } from '../src/shared/types';
 
@@ -14,9 +15,15 @@ export function unit(id: string, weapon: WeaponId = 'none', stats: Partial<StatL
   };
 }
 
+/**
+ * 機構のテスト用の固定マップ(2026-12-17 時点の Open Arena の配置)。
+ * 実際のマップを調整してもテストの配置座標が壁に埋まらないよう分離している。
+ */
+export const TEST_ARENA = testArena as unknown as MapDefinition;
+
 export function makeBattle(blue: UnitConfig[], red: UnitConfig[], over: Partial<BattleSetup> = {}): Battle {
   return new Battle({
-    map: getMap('open_arena'),
+    map: TEST_ARENA,
     teams: { BLUE: { team: 'BLUE', units: blue }, RED: { team: 'RED', units: red } },
     seed: 1,
     battleTimeSec: 60,

@@ -26,9 +26,13 @@ const base: Omit<WeaponDefinition, 'id' | 'name' | 'kind' | 'cost' | 'descriptio
   armTime: 0,
   deployTime: 0,
   moveSpeedMul: 1,
+  aimTime: 0,
+  aimMaxSpeed: 0,
+  hipSpread: 0,
+  aimRetargetKeep: 0,
 };
 
-export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
+const WEAPON_TABLE: Record<WeaponId, WeaponDefinition> = {
   none: {
     ...base,
     id: 'none',
@@ -100,10 +104,15 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     projectileSpeed: 1150,
     fireInterval: 1.35,
     magazine: 4,
-    reloadTime: 2.6,
+    reloadTime: 3.4,
     spread: 0.006,
     moveSpeedMul: 0.95,
-    description: '長射程・高単発。射線確保・カイト',
+    // 止まって覗き込まないと当たらない: 視認 → 停止 → 照準 0.8秒 → 射撃 → 長い装填
+    aimTime: 0.8,
+    aimMaxSpeed: 12,
+    hipSpread: 0.3,
+    aimRetargetKeep: 0.4,
+    description: '長射程・高単発。止まって照準してから撃つ。射線確保・カイト',
     recommendedTactics: ['kite', 'defend', 'auto'],
   },
   sg: {
@@ -234,6 +243,20 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     recommendedTactics: ['defend', 'flank', 'auto'],
   },
 };
+
+/**
+ * 比較実験用の上書き(ベンチマークのみで使用)。例:
+ *   ROOMBA_WEAPONS='{"sr":{"aimTime":0,"reloadTime":2.6}}'
+ */
+function applyOverrides(t: Record<WeaponId, WeaponDefinition>): Record<WeaponId, WeaponDefinition> {
+  const env = typeof process !== 'undefined' ? process.env?.ROOMBA_WEAPONS : undefined;
+  if (!env) return t;
+  const over = JSON.parse(env) as Partial<Record<WeaponId, Partial<WeaponDefinition>>>;
+  for (const [id, o] of Object.entries(over)) if (t[id as WeaponId] && o) Object.assign(t[id as WeaponId], o);
+  return t;
+}
+
+export const WEAPONS: Record<WeaponId, WeaponDefinition> = applyOverrides(WEAPON_TABLE);
 
 export const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
 

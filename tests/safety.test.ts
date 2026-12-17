@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createControllers } from '../src/ai';
-import { getMap } from '../src/data/maps';
 import { clonePresetUnits } from '../src/data/presets';
 import { WEAPONS } from '../src/data/weapons';
 import { gameMapFor } from '../src/simulation/gameMap';
 import type { UnitCommand } from '../src/shared/types';
-import { idle, makeBattle, place, scripted, steps, unit } from './helpers';
+import { TEST_ARENA, idle, makeBattle, place, scripted, steps, unit } from './helpers';
 
 // 仕様 14.1: 壁抜け・負HP・無限設置・射線無視の防止、初期移動の経路不能
 
@@ -14,7 +13,7 @@ describe('不正状態の防止', () => {
     const b = makeBattle([unit('a', 'none', { speed: 5 }), unit('b', 'none', { speed: 5 })], [unit('z')]);
     place(b, 'B0', 300, 300); // open_arena の壁 x336..368, y272..368 の手前
     place(b, 'B1', 352, 230); // 壁の上側から下へ
-    const gm = gameMapFor(getMap('open_arena'));
+    const gm = gameMapFor(TEST_ARENA);
     const ctrl = { BLUE: scripted(() => ({ B0: { moveX: 1, moveY: 0.05 }, B1: { moveX: 0.02, moveY: 1 } })), RED: idle };
     for (let i = 0; i < 150; i++) {
       b.step(ctrl);

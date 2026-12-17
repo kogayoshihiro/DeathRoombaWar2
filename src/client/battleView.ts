@@ -118,7 +118,8 @@ export function renderBattle(root: HTMLElement, session: Session, onFinished: ()
       h('span', { class: 'lg blind' }, '✶'), '閃光で妨害中(撃てない) ',
       h('span', { class: 'lg decoy' }), 'デコイ(囮。敵には機体に見える) ',
       h('span', { class: 'lg emp' }, 'ϟ'), 'EMP妨害中(鈍足・電子装備停止) ',
-      h('span', { class: 'lg shield' }), 'シールド(外からの射撃を止める)'),
+      h('span', { class: 'lg shield' }), 'シールド(外からの射撃を止める) ',
+      h('span', { class: 'lg aim' }), 'SR照準中(白い弧が一周=照準完了で黄色、止まっている間だけ進む)'),
     h('span', { class: 'muted', style: { fontSize: '11px' } }, 'ホイール: 拡大縮小 / ドラッグ: 移動 / クリック: 機体選択'),
   );
 

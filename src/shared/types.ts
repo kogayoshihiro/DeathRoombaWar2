@@ -146,6 +146,18 @@ export interface WeaponDefinition {
   deployTime: number;
   /** 移動速度倍率(重量武器) */
   moveSpeedMul: number;
+  /**
+   * 照準(覗き込み)に要する時間(秒)。0なら照準なしで常に spread で撃つ。
+   * 照準中は aimMaxSpeed 以下まで止まっている必要があり、それより速く動くと照準が解ける。
+   * 照準が完了していない射撃は hipSpread の拡散になる(腰だめ撃ち)。
+   */
+  aimTime: number;
+  /** 照準を維持できる最高速度(ワールド単位/秒) */
+  aimMaxSpeed: number;
+  /** 照準未完了時の拡散(ラジアン) */
+  hipSpread: number;
+  /** 目標を切り替えた時に残る照準の割合(0..1) */
+  aimRetargetKeep: number;
   description: string;
   recommendedTactics: TacticId[];
 }
@@ -186,6 +198,10 @@ export interface WeaponState {
   deployTimer: number;
   /** beam/heal の照射先 */
   beamTargetId: string | null;
+  /** 照準の進み具合(0..1、aimTime のある武器のみ) */
+  aim: number;
+  /** 照準中の目標 */
+  aimTargetId: string | null;
 }
 
 export interface UnitStats {
@@ -525,4 +541,6 @@ export interface UnitCommand {
   /** 攻撃/回復の対象ID(主力機体 or 設置物) */
   targetId: string | null;
   ability: AbilityCommand;
+  /** 撃たずに照準だけ続ける(照準のある武器で、照準完了まで待つとき) */
+  holdFire?: boolean;
 }

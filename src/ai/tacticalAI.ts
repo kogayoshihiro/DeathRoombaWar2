@@ -140,6 +140,8 @@ const TEAM_PERIOD = 15; // 0.5秒(30Hz)
 const UNIT_PERIOD = 6; // 0.2秒
 const HORIZON = 8; // 評価の時間幅(秒)
 const WIN_VALUE = 2500; // 勝敗確定の価値(pt換算)
+/** 照準を待たずに腰だめで撃つ距離(照準のある武器) */
+const AIM_HIP_RANGE = 90;
 
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -1027,9 +1029,11 @@ export class TacticalAI implements TeamController {
     }
 
     // 支援装備の作戦による移動の上書き(投擲位置へ・突入待機・煙の中を通る接近)
+    let overridden = false;
     if (this.opts.useSupport) {
       const ov = this.support.moveOverride(u);
       if (ov) {
+        overridden = true;
         goal = ov.goal;
         direct = null;
         speedF = ov.speedF;
@@ -1060,6 +1064,19 @@ export class TacticalAI implements TeamController {
           break;
         }
       }
+    }
+    // 照準のある武器(SR): 目標が自機を撃てない距離にいれば止まって照準する。
+    // 撃たれる距離では、照準が半分以上進んでいて撃てる時だけ止まり、それ以外は通常の移動(カイト等)
+    let fireT: string | null = null;
+    let holdFire = false;
+    if (wd.kind !== 'heal' && wd.kind !== 'none' && wd.kind !== 'mine' && wd.kind !== 'turret') fireT = this.pickFireTarget(u, me, attackTarget);
+    if (wd.aimTime > 0 && fireT) {
+      const r = this.aimDecision(u, fireT, a?.type ?? null, overridden);
+      if (r.stop) {
+        mv = { x: 0, y: 0 };
+        speedF = 0;
+      }
+      holdFire = r.holdFire;
     }
     // 局所回避(味方との分離)
     for (const o of b.units) {
@@ -1104,8 +1121,9 @@ export class TacticalAI implements TeamController {
       cmd.moveY = (mv.y / ml) * s;
     }
 
-    // 攻撃対象(移動中も攻撃可能)
-    if (wd.kind !== 'heal' && wd.kind !== 'none' && wd.kind !== 'mine' && wd.kind !== 'turret') cmd.targetId = this.pickFireTarget(u, me, attackTarget);
+    // 攻撃対象(移動中も攻撃可能。照準のある武器は照準完了まで撃たないことがある)
+    if (fireT) cmd.targetId = fireT;
+    if (holdFire) cmd.holdFire = true;
     if (wd.kind === 'heal' && !cmd.targetId) cmd.targetId = this.pickHealTarget(u);
     // 子機は敵が近いときに随時展開
     if (wd.kind === 'drone' && u.weaponState.abilityCooldown <= 0 && b.activeDeployables(u.id, 'drone') < wd.maxActive && this.nearestEnemy(u, 340)) {
@@ -1275,6 +1293,40 @@ export class TacticalAI implements TeamController {
     const test = { x: u.x + px * 30, y: u.y + py * 30 };
     if (w.map.isStandable(test.x, test.y)) return { goal: null, direct: { x: px * 0.5, y: py * 0.5 }, speedF: 1 };
     return { goal: null, direct: { x: 0, y: 0 }, speedF: 1 };
+  }
+
+  /**
+   * 照準のある武器の判断。stop: 止まって照準する / holdFire: 照準完了まで撃たない。
+   * - 照準を終えるまでに自機を撃てる敵(射程+15+接近量、射線あり)がいなければ止まって照準する
+   * - 撃たれる距離では、照準が半分以上進んでいる時だけ止まって撃ち切る
+   * - 至近距離(hipRange以内)は照準を待たず腰だめで撃つ
+   */
+  private aimDecision(u: UnitState, targetId: string, actionType: string | null, overridden: boolean): { stop: boolean; holdFire: boolean } {
+    const b = this.battle;
+    const w = this.world!;
+    const t = w.perception.ghost(targetId);
+    if (!t) return { stop: false, holdFire: false };
+    const d = dist(u, t);
+    const ws = u.weaponState;
+    const hipRange = AIM_HIP_RANGE;
+    const holdFire = ws.aim < 1 && d > hipRange;
+    if (actionType === 'initial' || actionType === 'retreat' || overridden || ws.reloadTimer > 0 || ws.ammo <= 0) return { stop: false, holdFire };
+    if (!b.unitCanSee(u, t.x, t.y)) return { stop: false, holdFire };
+    // 照準を終えて撃てるまで(照準の残りと次弾までの待ちの長い方)に、敵がこちらを射程に収められるなら「撃たれる距離」とみなす
+    const aimLeft = Math.max((1 - ws.aim) * WEAPONS[u.weapon].aimTime, ws.cooldown) + 0.4;
+    let exposed = false;
+    for (const e of w.perception.enemies(u.id)) {
+      if (!w.perception.contact(e.id)?.visible) continue;
+      const em = w.metrics.get(e.id);
+      if (!em || !em.armed) continue;
+      if (dist(u, e) <= em.range + 15 + em.speed * aimLeft && b.canSee(e.x, e.y, u.x, u.y)) {
+        exposed = true;
+        break;
+      }
+    }
+    if (!exposed) return { stop: true, holdFire };
+    if (ws.aim >= 0.5 && ws.cooldown <= 0.15) return { stop: true, holdFire };
+    return { stop: false, holdFire };
   }
 
   /** 後退(カイト)方向: 敵から離れる方向のうち、開けていて追い詰められにくい方向 */

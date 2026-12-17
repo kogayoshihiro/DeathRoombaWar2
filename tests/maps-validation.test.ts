@@ -60,6 +60,20 @@ describe('マップ', () => {
         }
       });
 
+      it('スポーン間に射線が通らない(開始直後に撃ち合えない)', () => {
+        // 両スポーン領域内の8単位刻みの全点対で射線を調べる
+        const pts = (r: { x: number; y: number; w: number; h: number }) => {
+          const o: [number, number][] = [];
+          for (let x = r.x + 12; x <= r.x + r.w - 12; x += 8) for (let y = r.y + 12; y <= r.y + r.h - 12; y += 8) o.push([x, y]);
+          return o;
+        };
+        const bp = pts(def.spawns.BLUE);
+        const rp = pts(def.spawns.RED);
+        let los = 0;
+        for (const a of bp) for (const b of rp) if (m.lineOfSight(a[0], a[1], b[0], b[1])) los++;
+        expect(los).toBe(0);
+      });
+
       it('清掃可能面積が両陣営で共通かつ十分', () => {
         expect(m.cleanableCount).toBeGreaterThan(m.cols * m.rows * 0.7);
       });

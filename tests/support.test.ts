@@ -8,7 +8,7 @@ import { Battle } from '../src/simulation/battle';
 import type { AreaEffectState, TeamId, UnitCommand } from '../src/shared/types';
 import { unitCost, validateTeam } from '../src/shared/validation';
 import { DEFAULT_MATCH_CONFIG } from '../src/data/rules';
-import { idle, makeBattle, place, scripted, steps, unit } from './helpers';
+import { TEST_ARENA, idle, makeBattle, place, scripted, steps, unit } from './helpers';
 
 // Phase 6: 支援装備(スモーク・フラッシュ・モロトフ)と、AIの知覚・連携
 
@@ -268,7 +268,7 @@ describe('支援装備のチーム連携', () => {
     const b = makeBattle(
       [unit('s', 'ar', { hp: 3 }, { support: 'smoke' }), unit('g', 'smg', { hp: 3 }), unit('c', 'none', { hp: 1 })],
       [unit('sn', 'sr', { hp: 3 })],
-      { map: getMap('open_arena'), annihilationWin: false, openingTimeSec: 0 },
+      { map: TEST_ARENA, annihilationWin: false, openingTimeSec: 0 },
     );
     place(b, 'B0', 300, 400);
     place(b, 'B1', 300, 440);

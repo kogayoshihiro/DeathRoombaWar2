@@ -184,6 +184,8 @@ export class Battle {
             abilityCooldown: 0,
             deployTimer: 0,
             beamTargetId: null,
+            aim: 0,
+            aimTargetId: null,
           },
           support: sup ? sup.id : 'none',
           module: moduleDef(uc.module)?.id ?? 'none',
@@ -527,6 +529,26 @@ export class Battle {
     });
   }
 
+  /**
+   * 照準の更新(aimTime を持つ武器)。このtickの移動速度が aimMaxSpeed を超えると照準が解ける。
+   * 射程内に見えている目標がある間だけ進み、目標を替えると aimRetargetKeep の割合だけ残る。
+   */
+  private updateAim(u: UnitState, w: WeaponDefinition, tid: string | null, tgt: ReturnType<Battle['findTarget']>): void {
+    const ws = u.weaponState;
+    if (Math.hypot(u.vx, u.vy) > w.aimMaxSpeed + 1e-6) {
+      ws.aim = 0;
+      ws.aimTargetId = null;
+      return;
+    }
+    if (!tid || !tgt || !tgt.alive || tgt.team === u.team) return;
+    if (Math.hypot(tgt.x - u.x, tgt.y - u.y) > w.range + tgt.radius || !this.unitCanSee(u, tgt.x, tgt.y)) return;
+    if (ws.aimTargetId !== tid) {
+      ws.aim = Math.min(ws.aim, w.aimRetargetKeep);
+      ws.aimTargetId = tid;
+    }
+    ws.aim = Math.min(1, ws.aim + this.dt / w.aimTime);
+  }
+
   private resolveCombat(cmds: Record<TeamId, Map<string, UnitCommand>>): void {
     const dt = this.dt;
     this.syncShields();
@@ -566,6 +588,7 @@ export class Battle {
       if (ab?.type === 'shield') this.tryShield(u, ab.tag ?? '');
       if (ab?.type === 'reload' && ws.reloadTimer <= 0 && ws.ammo < w.magazine && (w.kind === 'gun' || w.kind === 'beam' || w.kind === 'heal')) {
         ws.reloadTimer = w.reloadTime;
+        ws.aim = 0;
       }
       if (
         ab?.type === 'deploy' &&
@@ -579,9 +602,14 @@ export class Battle {
         if (ws.deployTimer <= 0) this.spawnDeployable(u, w);
         continue;
       }
-      if (ws.reloadTimer > 0 || emp) continue;
+      if (ws.reloadTimer > 0 || emp) {
+        ws.aim = 0;
+        continue;
+      }
       const tid = cmd?.targetId ?? null;
       const tgt = this.findTarget(tid);
+      // 照準(覗き込み): 止まっている間だけ進む。動く・目標を見失う・装填すると解ける
+      if (w.aimTime > 0) this.updateAim(u, w, tid, tgt);
       if (!tgt || !tgt.alive || !tid) continue;
       const dx = tgt.x - u.x;
       const dy = tgt.y - u.y;
@@ -617,6 +645,9 @@ export class Battle {
         case 'gun': {
           if (ws.cooldown > 0 || ws.ammo <= 0 || dist > w.range + tgt.radius) break;
           if (!this.unitCanSee(u, tgt.x, tgt.y)) break;
+          const aimed = w.aimTime <= 0 || ws.aim >= 1 - 1e-9;
+          if (!aimed && cmd?.holdFire) break;
+          const spread = aimed ? w.spread : w.hipSpread;
           const rng = this.unitRng.get(u.id)!;
           // 単純な線形予測で偏差射撃
           const tFlight = dist / w.projectileSpeed;
@@ -627,13 +658,16 @@ export class Battle {
           const mx = u.x + Math.cos(base) * (u.radius + 2);
           const my = u.y + Math.sin(base) * (u.radius + 2);
           for (let p = 0; p < w.pellets; p++) {
-            const a = base + (rng.next() * 2 - 1) * w.spread;
+            const a = base + (rng.next() * 2 - 1) * spread;
             this.spawnProjectile(u.id, u.id, u.team, mx, my, a, w.projectileSpeed, w.damage * mul, w.range * 1.1, u.weapon);
           }
           ws.ammo--;
           ws.cooldown += w.fireInterval;
-          this.emit('fire', u.id, tid, 0);
-          if (ws.ammo <= 0) ws.reloadTimer = w.reloadTime;
+          this.emit('fire', u.id, tid, aimed ? 1 : 0);
+          if (ws.ammo <= 0) {
+            ws.reloadTimer = w.reloadTime;
+            ws.aim = 0;
+          }
           break;
         }
         case 'beam': {

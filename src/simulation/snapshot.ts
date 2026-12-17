@@ -24,6 +24,10 @@ export interface UnitSnap {
   emp: boolean;
   module: ModuleId;
   moduleUses: number;
+  /** 照準の進み具合(0..1、照準のある武器で照準中のみ) */
+  aim?: number;
+  /** 照準中の目標 */
+  aimTarget?: string;
 }
 
 export interface DecoySnap {
@@ -160,6 +164,8 @@ export function makeSnapshot(b: Battle, opts: { full?: boolean; changed?: number
       supportUses: u.supportState.uses,
       blind: u.blindTicks > 0,
       emp: u.empTicks > 0,
+      aim: u.weaponState.aim > 0 ? Math.round(u.weaponState.aim * 100) / 100 : undefined,
+      aimTarget: u.weaponState.aim > 0 && u.weaponState.aimTargetId ? u.weaponState.aimTargetId : undefined,
       module: u.module,
       moduleUses: u.moduleState.uses,
     })),
