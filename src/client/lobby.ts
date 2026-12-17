@@ -34,12 +34,16 @@ export function isLocalHost(): boolean {
   return !location.hostname || location.hostname === 'localhost' || location.hostname === '127.0.0.1' || /^192\.168\.|^10\./.test(location.hostname);
 }
 
-/** オンライン対戦サーバーの接続先: URL の ?server= → ビルド時の VITE_SERVER_URL → 同じホストの 8787 番 */
+/**
+ * オンライン対戦サーバーの接続先: URL の ?server= → ビルド時の VITE_SERVER_URL → 同じホストの 8787 番。
+ * VITE_SERVER_URL=same-origin は「このページと同じホストの /ws」(リバースプロキシで中継する構成。deploy/ を参照)
+ */
 export function defaultServerUrl(): string {
   const q = new URLSearchParams(location.search).get('server');
   if (q) return q;
-  if (BUILD_SERVER_URL) return BUILD_SERVER_URL;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  if (BUILD_SERVER_URL === 'same-origin') return `${proto}://${location.host}/ws`;
+  if (BUILD_SERVER_URL) return BUILD_SERVER_URL;
   return `${proto}://${location.hostname || 'localhost'}:8787`;
 }
 

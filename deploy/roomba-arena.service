@@ -1,0 +1,25 @@
+# ROOMBA ARENA オンライン対戦サーバー(systemd)
+# 配置: sudo cp deploy/roomba-arena.service /etc/systemd/system/
+# 前提: /opt/roomba-arena にリポジトリ、実行ユーザー roomba(README「レンタルサーバーで公開」)
+[Unit]
+Description=ROOMBA ARENA online match server
+After=network.target
+
+[Service]
+Type=simple
+User=roomba
+WorkingDirectory=/opt/roomba-arena
+Environment=NODE_ENV=production
+Environment=PORT=8787
+# nginx 経由の接続だけを受ける
+Environment=HOST=127.0.0.1
+ExecStart=/usr/bin/node /opt/roomba-arena/node_modules/tsx/dist/cli.mjs src/server/main.ts
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

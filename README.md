@@ -8,7 +8,7 @@
 
 ## 必要環境
 
-- Node.js 20 以上(開発は 22 で確認)
+- Node.js 22.12 以上(テストの Vitest が 22.12 以上、ビルドの Vite が 20.19 以上を要求。開発は 22 で確認)
 - PC 向けブラウザ(Chrome / Edge / Firefox の最新版)
 
 ## 起動方法
@@ -47,6 +47,81 @@ URL パラメータ:
 | `?demo=1&seed=N` | 起動直後に AI vs AI 観戦を開始(動作確認用) |
 | `?room=CODE` | ルームに参加(共有用リンク) |
 | `?server=ws://host:port` | 接続先サーバーの既定値を変更 |
+
+## 公開(レンタルサーバー / VPS、Ubuntu)
+
+1台の Linux サーバーで、ゲーム本体の配信(nginx)とオンライン対戦サーバーを両方動かす構成です。設定ファイルは `deploy/` にあります。
+
+| ファイル | 内容 |
+|---|---|
+| `deploy/nginx-roomba-arena.conf` | `dist/` を配信し、`/ws` を対戦サーバー(127.0.0.1:8787)へ WebSocket で中継 |
+| `deploy/roomba-arena.service` | 対戦サーバーを systemd で常駐(ユーザー `roomba`、`/opt/roomba-arena`、127.0.0.1 だけで待ち受け) |
+| `deploy/update.sh` | 最新版の取得・依存関係の導入・ビルド |
+
+ビルド時に `VITE_SERVER_URL=same-origin` を指定すると、ページと同じホストの `/ws` に接続します
+(http なら `ws://`、https なら `wss://`)。ドメインを書き込まないので、IP アドレスでも証明書導入後の https でも同じビルドで動きます。
+サーバーの待ち受けアドレスは環境変数 `HOST`、ポートは `PORT` で指定します。手順はこの節の下の「サーバーでのコマンド」を参照してください。
+
+### サーバーでのコマンド
+
+Node.js 22 を NodeSource から入れます(Ubuntu 標準の nodejs は版が古いことがあります)。
+
+```bash
+sudo apt update && sudo apt install -y git nginx curl
+```
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs
+```
+
+実行ユーザーを作り、取得・ビルドします。
+
+```bash
+sudo useradd --system --no-create-home --home-dir /opt/roomba-arena --shell /usr/sbin/nologin roomba
+```
+
+```bash
+sudo git clone https://github.com/kogayoshihiro/DeathRoombaWar2.git /opt/roomba-arena && sudo chown -R roomba:roomba /opt/roomba-arena
+```
+
+```bash
+cd /opt/roomba-arena && sudo -u roomba npm ci --no-audit --no-fund && sudo -u roomba env VITE_SERVER_URL=same-origin npm run build
+```
+
+対戦サーバーを常駐させます。
+
+```bash
+sudo cp deploy/roomba-arena.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now roomba-arena
+```
+
+nginx を設定します(`server_name _;` のままなら IP アドレスで接続できます)。
+
+```bash
+sudo cp deploy/nginx-roomba-arena.conf /etc/nginx/sites-available/roomba-arena && sudo ln -sf /etc/nginx/sites-available/roomba-arena /etc/nginx/sites-enabled/ && sudo rm -f /etc/nginx/sites-enabled/default && sudo nginx -t && sudo systemctl reload nginx
+```
+
+ファイアウォールを開けます(8787 番は開けません。nginx 経由だけで接続します)。
+
+```bash
+sudo ufw allow OpenSSH && sudo ufw allow 'Nginx Full' && sudo ufw enable
+```
+
+ドメインがある場合は HTTPS にします(`server_name` をドメインに書き換えてから)。
+
+```bash
+sudo apt install -y certbot python3-certbot-nginx && sudo certbot --nginx -d your-domain.example
+```
+
+更新するときは、取得とビルドのあとに対戦サーバーを再起動します。
+
+```bash
+sudo -u roomba /opt/roomba-arena/deploy/update.sh && sudo systemctl restart roomba-arena
+```
+
+- 対戦サーバーはルームをメモリに持つため、再起動すると進行中のルームは消えます(更新は対戦していない時に)。
+- ログは `sudo journalctl -u roomba-arena -f` で見られます。
+- この構成(nginx の設定、`/ws` の中継、`HOST=127.0.0.1` での待ち受け、2つのブラウザでの対戦と再接続)は開発環境で動作を確認しています。
+  systemd での常駐と certbot は実機では未確認です。
 
 ## 公開(Firebase Hosting)
 

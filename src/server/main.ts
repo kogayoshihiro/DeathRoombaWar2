@@ -10,7 +10,7 @@ export interface StartedServer {
 }
 
 /** WebSocket サーバーを起動する(port 0 で空きポート) */
-export function startServer(port: number, roomOpts: Partial<RoomOptions> = {}): Promise<StartedServer> {
+export function startServer(port: number, roomOpts: Partial<RoomOptions> = {}, host?: string): Promise<StartedServer> {
   const manager = new RoomManager(roomOpts);
   const http: Server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
@@ -53,7 +53,7 @@ export function startServer(port: number, roomOpts: Partial<RoomOptions> = {}): 
     });
   });
   return new Promise((resolve) => {
-    http.listen(port, () => {
+    http.listen(port, host, () => {
       const addr = http.address();
       const p = typeof addr === 'object' && addr ? addr.port : port;
       resolve({
@@ -74,5 +74,7 @@ export function startServer(port: number, roomOpts: Partial<RoomOptions> = {}): 
 const isMain = process.argv[1] && /server[\\/]main\.(ts|js)$/.test(process.argv[1]);
 if (isMain) {
   const port = Number(process.env.PORT ?? 8787);
-  void startServer(port).then((s) => console.log(`ROOMBA ARENA server listening on ws://localhost:${s.port}`));
+  // HOST=127.0.0.1 にするとリバースプロキシ(nginx 等)経由の接続だけを受ける。未指定なら全アドレスで待ち受け
+  const host = process.env.HOST || undefined;
+  void startServer(port, {}, host).then((s) => console.log(`ROOMBA ARENA server listening on ws://${host ?? 'localhost'}:${s.port}`));
 }
