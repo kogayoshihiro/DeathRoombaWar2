@@ -18,7 +18,7 @@ function timelineChart(s: RoundSummary, openingSec: number, battleSec: number): 
   const W = 720;
   const H = 220;
   const pad = { l: 44, r: 64, t: 12, b: 28 };
-  const canvas = h('canvas', { width: W * 2, height: H * 2, style: { width: `${W}px`, height: `${H}px` } });
+  const canvas = h('canvas', { width: W * 2, height: H * 2, class: 'chart-canvas', style: { width: `${W}px`, maxWidth: '100%', height: 'auto', aspectRatio: `${W} / ${H}` } });
   const tip = h('div', { class: 'chart-tip' });
   const ctx = canvas.getContext('2d')!;
   ctx.scale(2, 2);
@@ -88,7 +88,7 @@ function timelineChart(s: RoundSummary, openingSec: number, battleSec: number): 
     }
   }
   draw(null);
-  canvas.addEventListener('mousemove', (e) => {
+  canvas.addEventListener('pointermove', (e) => {
     const r = canvas.getBoundingClientRect();
     const mx = ((e.clientX - r.left) / r.width) * W;
     let best = 0;
@@ -104,11 +104,12 @@ function timelineChart(s: RoundSummary, openingSec: number, battleSec: number): 
     draw(best);
     const p = tl[best];
     tip.style.display = 'block';
-    tip.style.left = `${Math.min(W - 150, x(p[0]) + 10)}px`;
-    tip.style.top = `${pad.t}px`;
+    const sc = r.width / W; // スマホで縮小表示されたときの倍率
+    tip.style.left = `${Math.max(0, Math.min(r.width - 150, x(p[0]) * sc + 10))}px`;
+    tip.style.top = `${pad.t * sc}px`;
     tip.textContent = `${(p[0] / 30).toFixed(1)}s  BLUE ${pct(p[1])}  RED ${pct(p[2])}`;
   });
-  canvas.addEventListener('mouseleave', () => {
+  canvas.addEventListener('pointerleave', () => {
     tip.style.display = 'none';
     draw(null);
   });

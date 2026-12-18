@@ -6,7 +6,7 @@ import { TEAMS, type TeamId } from '../shared/types';
 import { liveCumulativePoints, projectedScoreIfEndedNow } from '../simulation/scoring';
 import type { BattleSnapshot } from '../simulation/snapshot';
 import { createArena, type ArenaScene } from './arena';
-import { h } from './draw';
+import { h, isTouch } from './draw';
 import type { Session } from './session';
 
 const ROLE_JP: Record<string, string> = {
@@ -48,9 +48,9 @@ export function renderBattle(root: HTMLElement, session: Session, onFinished: ()
   const gameEl = h('div', { id: 'game' });
   const hud = h('div', { class: 'hud' });
   const sideEl = h('div', { class: 'battle-side' });
-  const controls = h('div', { class: 'row', style: { padding: '4px 12px', background: 'var(--panel)', borderBottom: '1px solid var(--border)' } });
+  const controls = h('div', { class: 'row controls', style: { padding: '4px 12px', background: 'var(--panel)', borderBottom: '1px solid var(--border)' } });
   const banner = h('div', { class: 'battle-banner', style: { display: 'none' } });
-  root.replaceChildren(h('div', { class: 'battle' }, hud, controls, h('div', { class: 'battle-main' }, h('div', { style: { position: 'relative', minHeight: '0' } }, gameEl, banner), sideEl)));
+  root.replaceChildren(h('div', { class: 'battle' }, hud, controls, h('div', { class: 'battle-main' }, h('div', { class: 'game-wrap' }, gameEl, banner), sideEl)));
 
   // ---------------------------------------------------------------- HUD
   const teamBox = (t: TeamId) => {
@@ -120,7 +120,7 @@ export function renderBattle(root: HTMLElement, session: Session, onFinished: ()
       h('span', { class: 'lg emp' }, 'ϟ'), 'EMP妨害中(鈍足・電子装備停止) ',
       h('span', { class: 'lg shield' }), 'シールド(外からの射撃を止める) ',
       h('span', { class: 'lg aim' }), 'SR照準中(白い弧が一周=照準完了で黄色、止まっている間だけ進む)'),
-    h('span', { class: 'muted', style: { fontSize: '11px' } }, 'ホイール: 拡大縮小 / ドラッグ: 移動 / クリック: 機体選択'),
+    h('span', { class: 'muted', style: { fontSize: '11px' } }, isTouch() ? 'ピンチ: 拡大縮小 / ドラッグ: 移動 / タップ: 機体選択' : 'ホイール: 拡大縮小 / ドラッグ: 移動 / クリック: 機体選択'),
   );
 
   // ---------------------------------------------------------------- Phaser

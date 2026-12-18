@@ -101,3 +101,79 @@ details summary { cursor: pointer; color: var(--muted); }
 .gear-feed b { display: block; font-size: 11px; color: var(--muted, #9ca3af); }
 
 .legend-gear .lg.aim { border: 2px solid #fde047; border-radius: 50%; border-right-color: transparent; }
+
+/* ---------- レスポンシブ(タブレット・スマホ) ---------- */
+.game-wrap { position: relative; min-height: 0; }
+.chart-canvas { display: block; }
+.mobile-bar { display: none; }
+#game canvas { touch-action: none; }
+
+/* 中くらいの幅: 編成画面の3段組みを2段に(機体一覧+設定 / 地図) */
+@media (max-width: 1100px) {
+  .formation { grid-template-columns: minmax(300px, 380px) 1fr; height: auto; min-height: 100%; }
+  .formation > .side { grid-column: 1 / -1; }
+  /* 予算・残り時間・準備完了を画面下に固定(機体一覧が長くなっても押せるように) */
+  .mobile-bar { display: flex; grid-column: 1 / -1; position: sticky; bottom: 0; z-index: 5; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; margin: 0 -10px -10px; background: var(--panel); border-top: 1px solid var(--border); }
+  .mobile-bar .timer { font-size: 16px; }
+}
+
+/* ロビーの2段組みはタブレット縦でははみ出すので1段に */
+@media (max-width: 900px) {
+  .lobby { grid-template-columns: 1fr; }
+  .lobby > * { min-width: 0; }
+}
+
+/* スマホ(縦画面など): 1段組み・縦スクロール */
+@media (max-width: 760px) {
+  body { font-size: 13px; }
+  input, select, textarea { font-size: 16px; } /* iOS のフォーカス時ズームを防ぐ */
+  input[type=number] { width: 64px; }
+  select { max-width: 100%; }
+  button { min-height: 34px; }
+
+  .lobby { grid-template-columns: 1fr; padding: 10px; gap: 10px; }
+  .lobby > * { min-width: 0; }
+  .settings-grid { grid-template-columns: 8.5em minmax(0, 1fr); gap: 6px 8px; justify-items: start; }
+  .settings-grid > * { min-width: 0; }
+
+  .formation { display: flex; flex-direction: column; height: auto; padding: 8px; gap: 8px; }
+  .formation > * { min-width: 0; }
+  .formation .map-wrap { order: -2; }
+  .formation .side { order: -1; }
+  .mobile-bar { order: 9; margin: 0 -8px -8px; }
+  .map-wrap canvas { width: 100%; height: auto; }
+  .unit-list { max-height: none; overflow: visible; }
+  .unit-card .stat { grid-template-columns: 70px 34px 26px 34px 1fr; }
+
+  .battle { display: flex; flex-direction: column; height: auto; min-height: 100%; }
+  .hud { grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; }
+  .hud > :nth-child(2) { grid-column: 1 / -1; grid-row: 1; }
+  .sharebar { width: 100%; }
+  .battle-main { display: contents; }
+  .battle > .hud { order: 0; }
+  .battle-main > .game-wrap { order: 1; }
+  .battle > .controls { order: 2; border-top: 1px solid var(--border); }
+  .battle-main > .battle-side { order: 3; }
+  .game-wrap { width: 100%; aspect-ratio: 3 / 2; flex: none; }
+  .battle-side { border-left: none; max-height: none; overflow: visible; }
+  .controls { flex-wrap: wrap; gap: 4px; }
+  .legend-gear { font-size: 10px; line-height: 1.5; }
+
+  .result { padding: 10px; }
+  .result table { display: block; overflow-x: auto; white-space: nowrap; }
+}
+
+/* スマホ横画面など背の低い画面: 戦闘マップを画面の高さに収める */
+@media (max-height: 500px) and (orientation: landscape) {
+  .battle { display: flex; flex-direction: column; height: auto; min-height: 100%; }
+  .battle-main { display: contents; }
+  .battle > .hud { order: 0; }
+  .battle-main > .game-wrap { order: 1; height: 100vh; height: 100svh; flex: none; }
+  .battle > .controls { order: 2; }
+  .battle-main > .battle-side { order: 3; border-left: none; overflow: visible; }
+  .formation { display: flex; flex-direction: column; height: auto; }
+  .formation .map-wrap { order: -2; }
+  .formation .side { order: -1; }
+  .map-wrap canvas { width: auto; max-width: 100%; max-height: 90vh; height: auto; }
+  .mobile-bar { order: 9; }
+}

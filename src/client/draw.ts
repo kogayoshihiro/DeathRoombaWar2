@@ -148,3 +148,8 @@ export function configSummary(c: import('../shared/types').MatchConfig): string 
   const maps = c.mapSelection === 'randomAll' ? '全マップからランダム' : `${c.mapSelection === 'sequence' ? '指定順' : 'リストからランダム'}: ${c.mapList.join(', ')}`;
   return `先取${c.roundsToWin}(最大${c.maxRounds}R) / 準備${c.prepTimeSec}s / 戦闘${c.battleTimeSec}s / 初期移動${c.openingTimeSec}s / 予算${c.budget}pt / ${c.minUnits}〜${c.maxUnits}機 / 全滅勝利${c.annihilationWin ? 'ON' : 'OFF'} / 累積${c.cumulativeWeightPct}%・終了時${100 - c.cumulativeWeightPct}% / ${maps}`;
 }
+
+/** 主な入力がタッチ(スマホ・タブレット)か。操作説明の文言切替に使う */
+export function isTouch(): boolean {
+  return typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
+}

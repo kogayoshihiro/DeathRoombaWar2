@@ -8,7 +8,7 @@ import { WEAPONS, WEAPON_IDS } from '../data/weapons';
 import { STAT_KEYS, otherTeam, type TeamId, type UnitConfig, type Vec2 } from '../shared/types';
 import { teamCost, unitCost, validateInitialTarget, validateTeam } from '../shared/validation';
 import { gameMapFor } from '../simulation/gameMap';
-import { COLORS, WEAPON_GLYPH, configSummary, drawMap, drawSpawns, h, toast } from './draw';
+import { COLORS, WEAPON_GLYPH, configSummary, drawMap, drawSpawns, h, isTouch, toast } from './draw';
 import type { Session } from './session';
 
 const SAVE_KEY = 'roomba-arena.formations';
@@ -62,6 +62,11 @@ export function renderFormation(root: HTMLElement, session: Session): () => void
   const ctx = canvas.getContext('2d')!;
   const mapInfo = h('div', { class: 'muted' });
   const side = h('div', { class: 'side' });
+  // スマホ用: 画面下に固定する予算・残り時間・準備完了のバー(PC幅では非表示)
+  const barTimer = h('span', { class: 'timer' });
+  const barBudget = h('span', {});
+  const barReady = h('button', { class: 'primary', onclick: () => void toggleReady() }, '準備完了');
+  const mobileBar = h('div', { class: 'mobile-bar' }, barBudget, barTimer, barReady);
   root.replaceChildren(
     h(
       'div',
@@ -73,9 +78,10 @@ export function renderFormation(root: HTMLElement, session: Session): () => void
         h('h2', {}, `ラウンド ${view.round}: ${mapDef.name}`),
         mapInfo,
         canvas,
-        h('div', { class: 'muted' }, '左クリック: 選択中の機体の初期移動先を指定 / 右クリック: 解除。濃い範囲は初期移動時間内に到達できる目安。'),
+        h('div', { class: 'muted' }, isTouch() ? 'タップ: 選択中の機体の初期移動先を指定(機体アイコンをタップで選択) / 解除は機体カードの「解除」。濃い範囲は初期移動時間内に到達できる目安。' : '左クリック: 選択中の機体の初期移動先を指定 / 右クリック: 解除。濃い範囲は初期移動時間内に到達できる目安。'),
       ),
       side,
+      mobileBar,
     ),
   );
   mapInfo.textContent = mapDef.description;
@@ -277,6 +283,10 @@ export function renderFormation(root: HTMLElement, session: Session): () => void
           } }, '削除')),
       ),
     );
+    barBudget.textContent = `予算 ${cost}/${cfg.budget}pt`;
+    barBudget.className = cost > cfg.budget ? 'red' : '';
+    barReady.textContent = ready ? '解除' : '準備完了';
+    barReady.className = ready ? '' : 'primary';
     updateTimer();
   }
 
@@ -285,6 +295,8 @@ export function renderFormation(root: HTMLElement, session: Session): () => void
     const left = d ? Math.max(0, (d - Date.now()) / 1000) : 0;
     timerEl.textContent = d ? `${Math.ceil(left)}s` : '--';
     timerEl.style.color = d && left < 10 ? 'var(--red)' : '';
+    barTimer.textContent = timerEl.textContent;
+    barTimer.style.color = timerEl.style.color;
   }
   const timerInterval = window.setInterval(updateTimer, 200);
 
@@ -382,7 +394,10 @@ export function renderFormation(root: HTMLElement, session: Session): () => void
   canvas.addEventListener('click', (e) => {
     const p = canvasPoint(e);
     // 機体アイコンをクリックしたら選択
-    const hit = units.findIndex((_, i) => Math.hypot(slotOf(i).x - p.x, slotOf(i).y - p.y) < 14);
+    // 当たり判定: 地図14単位か、画面上22px(スマホで地図が縮小されたとき)の大きい方
+    const r = canvas.getBoundingClientRect();
+    const hitR = Math.max(14, (22 * mapDef.width) / Math.max(1, r.width));
+    const hit = units.findIndex((_, i) => Math.hypot(slotOf(i).x - p.x, slotOf(i).y - p.y) < hitR);
     if (hit >= 0) {
       selected = hit;
       renderList();

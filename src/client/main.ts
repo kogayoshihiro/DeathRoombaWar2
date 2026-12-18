@@ -28,6 +28,7 @@ function show(s: Screen, render: () => () => void): void {
   screen = s;
   screenRound = session?.view.round ?? -1;
   cleanup = render();
+  window.scrollTo(0, 0); // スマホでは画面が縦に長いので、画面切替時に先頭へ戻す
 }
 
 function leave(): void {

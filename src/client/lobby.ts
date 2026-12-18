@@ -173,7 +173,7 @@ export function renderLobby(root: HTMLElement, actions: LobbyActions): () => voi
               if (!c) return toast('設定にエラーがあります');
               saveName();
               actions.createRoom(c, server.value, nameIn.value);
-            } }, 'ルームを作成(左の設定を使用)'),
+            } }, 'ルームを作成(ルーム設定を使用)'),
           ),
           h('div', { class: 'row' }, codeIn, h('button', { onclick: () => {
             if (!codeIn.value.trim()) return toast('ルームコードを入力してください');

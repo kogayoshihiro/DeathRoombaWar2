@@ -92,10 +92,36 @@ export class ArenaScene extends Phaser.Scene {
       cam.scrollX += before.x - after.x;
       cam.scrollY += before.y - after.y;
     });
+    // タッチ: 2本指ピンチで拡大縮小(中点を基準)
+    this.input.addPointer(1);
+    let pinch: { dist: number; zoom: number } | null = null;
+    const pinchPair = (): [Phaser.Input.Pointer, Phaser.Input.Pointer] | null => {
+      const ps = [this.input.pointer1, this.input.pointer2].filter((q) => q?.isDown);
+      return ps.length === 2 ? [ps[0], ps[1]] : null;
+    };
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      const pair = pinchPair();
+      if (pair) {
+        pinch = { dist: Math.max(1, Phaser.Math.Distance.Between(pair[0].x, pair[0].y, pair[1].x, pair[1].y)), zoom: cam.zoom };
+        if (this.dragging) this.dragging.moved = true; // ピンチ後の指離しで機体選択しない
+        return;
+      }
       this.dragging = { x: p.x, y: p.y, sx: cam.scrollX, sy: cam.scrollY, moved: false };
     });
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+      const pair = pinchPair();
+      if (pinch && pair) {
+        const [a, b] = pair;
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2;
+        const before = cam.getWorldPoint(mx, my);
+        const dist = Math.max(1, Phaser.Math.Distance.Between(a.x, a.y, b.x, b.y));
+        cam.setZoom(Phaser.Math.Clamp((pinch.zoom * dist) / pinch.dist, this.minZoom() * 0.8, 4));
+        const after = cam.getWorldPoint(mx, my);
+        cam.scrollX += before.x - after.x;
+        cam.scrollY += before.y - after.y;
+        return;
+      }
       const d = this.dragging;
       if (!d || !p.isDown) return;
       if (Math.hypot(p.x - d.x, p.y - d.y) > 5) d.moved = true;
@@ -105,12 +131,19 @@ export class ArenaScene extends Phaser.Scene {
       }
     });
     this.input.on('pointerup', (p: Phaser.Input.Pointer) => {
+      if (pinch) {
+        // 片方の指が残っていても、全部離すまでドラッグ・選択はしない
+        if (!pinchPair()) pinch = null;
+        this.dragging = null;
+        return;
+      }
       const d = this.dragging;
       this.dragging = null;
       if (d?.moved) return;
       const w = cam.getWorldPoint(p.x, p.y);
       let best: string | null = null;
-      let bd = 22;
+      // 選択半径: ワールド22単位か、画面上の指幅(約24px)の大きい方
+      let bd = Math.max(22, (p.wasTouch ? 24 : 0) / cam.zoom);
       for (const u of this.cur?.units ?? []) {
         const dd = Math.hypot(u.x - w.x, u.y - w.y);
         if (dd < bd) {
