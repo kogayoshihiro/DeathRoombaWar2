@@ -5,10 +5,20 @@ import { WEAPONS } from './weapons';
 
 // 編成テンプレート(ベンチマーク用の比較編成を兼ねる)。予算400pt以内。
 
+/** recommended: 推奨編成(対戦で使える強さを計測済み) / gear: 支援装備を使う編成 / test: 比較・検証用(仕様14.2の比較編成など。弱いものを含む) */
+export type PresetCategory = 'recommended' | 'gear' | 'test';
+
+export const PRESET_CATEGORY_LABEL: Record<PresetCategory, string> = {
+  recommended: '推奨編成',
+  gear: '支援装備を使う編成',
+  test: '比較・検証用(弱いものを含む)',
+};
+
 export interface FormationPreset {
   id: string;
   name: string;
   description: string;
+  category: PresetCategory;
   units: UnitConfig[];
 }
 
@@ -27,11 +37,66 @@ function u(i: number, name: string, weapon: WeaponId, tactic: TacticId, l: L, su
   };
 }
 
-function preset(id: string, name: string, description: string, list: [string, WeaponId, TacticId, L, SupportId?, ModuleId?][]): FormationPreset {
-  return { id, name, description, units: list.map((x, i) => u(i, x[0], x[1], x[2], x[3], x[4], x[5])) };
+const CATEGORY: Record<string, PresetCategory> = {
+  fast_few: 'recommended',
+  shield_push: 'gear',
+  // Phase 6 で支援装備の検証用に作った編成(smoke_push など)は、新しい推奨編成に対して勝ち点 19〜30% のため比較・検証用
+};
+
+function preset(id: string, name: string, description: string, list: [string, WeaponId, TacticId, L, SupportId?, ModuleId?][], category?: PresetCategory): FormationPreset {
+  return { id, name, description, category: category ?? CATEGORY[id] ?? 'test', units: list.map((x, i) => u(i, x[0], x[1], x[2], x[3], x[4], x[5])) };
 }
 
 export const PRESETS: FormationPreset[] = [
+  // ---- 推奨編成(プリセット探索で選んだもの。docs/BALANCE_LOG.md「AI強化・プリセット再設計」)
+  preset('strike_team', '突撃小隊', 'AR3機が揃って前に出て敵を減らし、高速の清掃機1機が床を広げる。迷ったらこれ', [
+    ['AR-1', 'ar', 'assault', [3, 4, 3, 1, 1]],
+    ['AR-2', 'ar', 'assault', [3, 3, 3, 1, 1]],
+    ['AR-3', 'ar', 'auto', [3, 3, 3, 1, 1]],
+    ['Sweeper', 'none', 'clean', [4, 1, 1, 4, 4]],
+  ], 'recommended'),
+  preset('skirmish_trio', '高速武装清掃', '高速で清掃も得意な武装機3機。各自が床を広げ、出会った敵は撃つ。障壁前進に強くレーザー戦線に弱い', [
+    ['Dash-1', 'smg', 'auto', [4, 3, 3, 4, 3]],
+    ['Dash-2', 'smg', 'flank', [4, 3, 3, 4, 3]],
+    ['Dash-3', 'ar', 'auto', [4, 3, 3, 4, 3]],
+  ], 'recommended'),
+  preset('laser_line', 'レーザー戦線', 'レーザー2機が射線を維持して削り、護衛のARが止めを刺す。高速機に強く障壁に弱い', [
+    ['Laser-1', 'laser', 'kite', [4, 3, 3, 1, 1]],
+    ['Laser-2', 'laser', 'auto', [3, 3, 3, 1, 1]],
+    ['AR', 'ar', 'escort', [3, 3, 3, 1, 1]],
+    ['Sweeper', 'none', 'clean', [4, 1, 1, 4, 4]],
+  ], 'recommended'),
+  preset('shield_wall', '障壁前進', 'シールドを張ったAR2機が射撃を防ぎながら前に出る。レーザー・射撃戦に強く高速機に弱い', [
+    ['AR-SH1', 'ar', 'assault', [3, 3, 3, 1, 1], 'none', 'shield'],
+    ['AR-SH2', 'ar', 'auto', [3, 3, 3, 1, 1], 'none', 'shield'],
+    ['SMG', 'smg', 'flank', [3, 2, 3, 1, 1]],
+    ['Sweeper', 'none', 'clean', [3, 1, 1, 4, 4]],
+  ], 'recommended'),
+  preset('heavy_duo', '重装2機+清掃', '高HP・高火力のARとLMGが撃ち合いに勝ち、清掃機2機が床を取る', [
+    ['Heavy-AR', 'ar', 'auto', [3, 4, 3, 1, 1]],
+    ['Heavy-LMG', 'lmg', 'auto', [2, 4, 3, 1, 1]],
+    ['Sweeper-1', 'none', 'clean', [3, 1, 1, 4, 4]],
+    ['Sweeper-2', 'none', 'clean', [3, 1, 1, 4, 4]],
+  ], 'recommended'),
+  preset('escort_pairs', 'ペア行動', '清掃機に護衛を1機ずつ付けた2組。床を取りながら、近づく敵を護衛が迎え撃つ', [
+    ['Guard-AR', 'ar', 'escort', [3, 4, 3, 1, 1]],
+    ['Sweeper-1', 'none', 'clean', [4, 1, 1, 4, 4]],
+    ['Guard-SMG', 'smg', 'escort', [3, 3, 3, 1, 1]],
+    ['Sweeper-2', 'none', 'clean', [4, 1, 1, 4, 4]],
+  ], 'recommended'),
+  preset('smoke_strike', '煙幕突撃', '煙幕で射線を切り、閃光で妨害してからAR2機とSMGが一斉に入る', [
+    ['AR-S', 'ar', 'assault', [3, 3, 3, 1, 1], 'smoke'],
+    ['AR-F', 'ar', 'assault', [3, 3, 3, 1, 1], 'flash'],
+    ['SMG', 'smg', 'assault', [3, 3, 3, 1, 1]],
+    ['Sweeper', 'none', 'clean', [3, 1, 1, 4, 4]],
+  ], 'gear'),
+  preset('molotov_anvil', '焼夷包囲', '炎で陣取る敵を追い出し、待ち構えるLMGとARが出てきた所を撃つ', [
+    ['AR-M', 'ar', 'auto', [3, 3, 3, 1, 1], 'molotov'],
+    ['LMG', 'lmg', 'defend', [3, 3, 3, 1, 1]],
+    ['SMG-M', 'smg', 'flank', [3, 2, 3, 1, 1], 'molotov'],
+    ['Sweeper', 'none', 'clean', [3, 1, 1, 4, 4]],
+  ], 'gear'),
+  // ---- 従来の編成(仕様 14.2 の比較編成を含む)
   preset('balanced', '均衡型', '清掃機・射撃機・遊撃機のバランス型', [
     ['AR-1', 'ar', 'auto', [3, 3, 2, 2, 2]],
     ['AR-2', 'ar', 'escort', [3, 3, 2, 2, 2]],

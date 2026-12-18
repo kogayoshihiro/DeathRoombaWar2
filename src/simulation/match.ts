@@ -1,5 +1,6 @@
 import { getMap, MAP_IDS } from '../data/maps';
-import { PRESETS } from '../data/presets';
+import CPU_TABLE from '../data/cpu-presets.json';
+import { PRESETS, type FormationPreset } from '../data/presets';
 import type { BattleRules } from '../data/rules';
 import { validateTeam } from '../shared/validation';
 import {
@@ -199,7 +200,7 @@ export class MatchController {
 
 /** 予算・機体数の制約を満たす既定編成 */
 export function defaultFormation(cfg: MatchConfig): UnitConfig[] {
-  for (const id of ['balanced', 'phase1', 'clean_escort', 'all_cleaners']) {
+  for (const id of ['strike_team', 'balanced', 'phase1', 'all_cleaners']) {
     const p = PRESETS.find((x) => x.id === id)!;
     const units = p.units.map((u) => ({ ...u, stats: { ...u.stats }, initialTarget: null }));
     if (validateTeam(units, cfg, null, 'BLUE').ok) return units;
@@ -216,11 +217,31 @@ export function defaultFormation(cfg: MatchConfig): UnitConfig[] {
 }
 
 /** CPU用の編成選択(マップに応じて有効なプリセットから seed で選ぶ) */
+/**
+ * CPUの編成: マップごとの計測表(src/data/cpu-presets.json、scripts/cpu-table.ts で生成)の上位5つから、
+ * 強いものほど選ばれやすく抽選する(毎回同じ編成にならないように)。表にない場合は推奨・支援装備の編成から等確率。
+ * 比較・検証用のプリセット(弱いものを含む)は選ばない。
+ */
 export function cpuFormation(cfg: MatchConfig, mapId: string, seed: number, team: TeamId): UnitConfig[] {
   const map = getMap(mapId);
-  const valid = PRESETS.filter((p) => p.id !== 'phase1' && validateTeam(p.units, cfg, map, team).ok);
-  if (valid.length === 0) return defaultFormation(cfg);
+  const ok = (p: FormationPreset) => p.category !== 'test' && validateTeam(p.units, cfg, map, team).ok;
+  const table = (CPU_TABLE as unknown as { maps: Record<string, [string, number][]> }).maps[mapId] ?? [];
+  let pool = table
+    .map(([id, w]) => ({ p: PRESETS.find((x) => x.id === id), w }))
+    .filter((x): x is { p: FormationPreset; w: number } => !!x.p && ok(x.p))
+    .slice(0, 5)
+    .map((x) => ({ p: x.p, w: Math.max(0.02, x.w - 0.3) ** 2 }));
+  if (pool.length === 0) pool = PRESETS.filter(ok).map((p) => ({ p, w: 1 }));
+  if (pool.length === 0) return defaultFormation(cfg);
   const rng = new Rng(deriveSeed(seed, 'cpu', mapId, team));
-  const p = valid[rng.int(valid.length)];
-  return p.units.map((u) => ({ ...u, stats: { ...u.stats }, initialTarget: null }));
+  let r = rng.next() * pool.reduce((s, x) => s + x.w, 0);
+  let pick = pool[pool.length - 1].p;
+  for (const x of pool) {
+    r -= x.w;
+    if (r <= 0) {
+      pick = x.p;
+      break;
+    }
+  }
+  return pick.units.map((u) => ({ ...u, stats: { ...u.stats }, initialTarget: null }));
 }

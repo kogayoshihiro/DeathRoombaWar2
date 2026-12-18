@@ -4,7 +4,7 @@ import { PRESETS } from '../data/presets';
 import { DEFAULT_MATCH_CONFIG } from '../data/rules';
 import { validateMatchConfig } from '../shared/validation';
 import type { AiProfileId, MatchConfig, UnitConfig } from '../shared/types';
-import { h, toast } from './draw';
+import { h, presetOptions, toast } from './draw';
 
 const CFG_KEY = 'roomba-arena.config';
 
@@ -105,7 +105,7 @@ export function renderLobby(root: HTMLElement, actions: LobbyActions): () => voi
   const cpuAi = h('select', {}, ...aiOpts('tactical'));
   const wBlue = h('select', {}, ...aiOpts('tactical'));
   const wRed = h('select', {}, ...aiOpts('tactical'));
-  const presetOpts = () => [h('option', { value: '' }, 'マップごとにCPUが選ぶ'), ...PRESETS.map((p) => h('option', { value: p.id }, p.name))];
+  const presetOpts = () => [h('option', { value: '' }, 'マップごとにCPUが選ぶ'), ...presetOptions()];
   const pBlue = h('select', {}, ...presetOpts());
   const pRed = h('select', {}, ...presetOpts());
 

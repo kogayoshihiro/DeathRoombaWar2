@@ -8,7 +8,7 @@ import { WEAPONS, WEAPON_IDS } from '../data/weapons';
 import { STAT_KEYS, otherTeam, type TeamId, type UnitConfig, type Vec2 } from '../shared/types';
 import { teamCost, unitCost, validateInitialTarget, validateTeam } from '../shared/validation';
 import { gameMapFor } from '../simulation/gameMap';
-import { COLORS, WEAPON_GLYPH, configSummary, drawMap, drawSpawns, h, isTouch, toast } from './draw';
+import { COLORS, WEAPON_GLYPH, configSummary, drawMap, drawSpawns, h, isTouch, presetOptions, toast } from './draw';
 import type { Session } from './session';
 
 const SAVE_KEY = 'roomba-arena.formations';
@@ -227,7 +227,7 @@ export function renderFormation(root: HTMLElement, session: Session): () => void
     const pct = Math.min(100, (cost / cfg.budget) * 100);
     const saved = loadSaved();
     const opp = otherTeam(team);
-    const presetSel = h('select', {}, ...PRESETS.filter((p) => p.id !== 'phase1').map((p) => h('option', { value: p.id }, `${p.name}`)));
+    const presetSel = h('select', {}, ...presetOptions());
     const loadSel = h('select', {}, h('option', { value: '' }, '-- 保存した編成 --'), ...Object.keys(saved).map((k) => h('option', { value: k }, k)));
     const saveName = h('input', { placeholder: '保存名', style: { width: '110px' } });
     side.replaceChildren(
@@ -253,7 +253,7 @@ export function renderFormation(root: HTMLElement, session: Session): () => void
           selected = 0;
           changed();
         } }, '適用')),
-        h('div', { class: 'muted', style: { fontSize: '11px' } }, PRESETS.map((p) => (p.id === 'phase1' ? '' : `${p.name}: ${p.description}`)).filter(Boolean).join(' / ')),
+        h('div', { class: 'muted', style: { fontSize: '11px' } }, PRESETS.filter((p) => p.category !== 'test').map((p) => `${p.name}: ${p.description}`).join(' / ')),
       ),
       h('div', { class: 'panel col' },
         h('b', {}, '保存 / 読込(このブラウザ)'),

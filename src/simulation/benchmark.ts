@@ -95,7 +95,12 @@ export interface MatchupSpec {
   battleTimeSec?: number;
 }
 
+/** プリセット以外の比較用編成(プリセット探索で登録する)。プリセットIDより優先 */
+export const EXTRA_COMPS = new Map<string, UnitConfig[]>();
+
 function unitsOf(comp: string): UnitConfig[] {
+  const x = EXTRA_COMPS.get(comp);
+  if (x) return x.map((u) => ({ ...u, stats: { ...u.stats }, initialTarget: null }));
   return clonePresetUnits(comp);
 }
 

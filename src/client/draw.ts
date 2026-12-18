@@ -1,3 +1,4 @@
+import { PRESETS, PRESET_CATEGORY_LABEL, type PresetCategory } from '../data/presets';
 import type { MapDefinition } from '../shared/types';
 
 export const COLORS = {
@@ -147,6 +148,14 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<s
 export function configSummary(c: import('../shared/types').MatchConfig): string {
   const maps = c.mapSelection === 'randomAll' ? '全マップからランダム' : `${c.mapSelection === 'sequence' ? '指定順' : 'リストからランダム'}: ${c.mapList.join(', ')}`;
   return `先取${c.roundsToWin}(最大${c.maxRounds}R) / 準備${c.prepTimeSec}s / 戦闘${c.battleTimeSec}s / 初期移動${c.openingTimeSec}s / 予算${c.budget}pt / ${c.minUnits}〜${c.maxUnits}機 / 全滅勝利${c.annihilationWin ? 'ON' : 'OFF'} / 累積${c.cumulativeWeightPct}%・終了時${100 - c.cumulativeWeightPct}% / ${maps}`;
+}
+
+/** 編成テンプレートの選択肢(分類ごとにまとめる) */
+export function presetOptions(selected?: string): HTMLOptGroupElement[] {
+  const cats: PresetCategory[] = ['recommended', 'gear', 'test'];
+  return cats.map((c) =>
+    h('optgroup', { label: PRESET_CATEGORY_LABEL[c] }, ...PRESETS.filter((p) => p.category === c && p.id !== 'phase1').map((p) => h('option', { value: p.id, selected: p.id === selected, title: p.description }, p.name))),
+  );
 }
 
 /** 主な入力がタッチ(スマホ・タブレット)か。操作説明の文言切替に使う */
