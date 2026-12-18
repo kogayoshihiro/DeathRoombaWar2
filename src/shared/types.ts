@@ -59,7 +59,7 @@ export type TacticId =
   | 'support'
   | 'assault';
 
-export type AiProfileId = 'tactical' | 'tacticalSolo' | 'tacticalNoShare' | 'tacticalNoGear' | 'omniscient' | 'cleanOnly' | 'fightOnly' | 'turtle' | 'nearest';
+export type AiProfileId = 'tactical' | 'tacticalLegacy' | 'tacticalSolo' | 'tacticalNoShare' | 'tacticalNoGear' | 'omniscient' | 'cleanOnly' | 'fightOnly' | 'turtle' | 'nearest';
 
 // ---------------------------------------------------------------- 編成(不変)
 

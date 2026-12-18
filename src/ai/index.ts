@@ -8,6 +8,7 @@ export type { UnitDebug, Candidate, Role } from './tacticalAI';
 
 export const AI_PROFILES: Record<AiProfileId, { label: string; description: string }> = {
   tactical: { label: '戦術AI', description: '清掃と戦闘の期待価値を比較する標準AI(両陣営共通)。支援装備はチーム作戦として連携して使う' },
+  tacticalLegacy: { label: '戦術AI(旧版)', description: '比較用: 集結・遮蔽・戦略層を追加する前の戦術AI' },
   tacticalSolo: { label: '戦術AI(装備は単独使用)', description: '比較用: 支援装備を連携せず、各機が自分の状況だけで使う' },
   tacticalNoShare: { label: '戦術AI(索敵共有なし)', description: '比較用: 各機は自分で見た敵だけを知る(チーム戦術層は全機の情報を使う)' },
   tacticalNoGear: { label: '戦術AI(装備不使用)', description: '比較用: 支援装備を使わない' },
@@ -39,6 +40,8 @@ export function createController(profile: AiProfileId = 'tactical', opts: { debu
         attackFilter: (e, w) => inOwnZone(w, e.x) || Math.abs(e.x - (w.team === 'BLUE' ? w.map.width / 3 : (2 * w.map.width) / 3)) < 60,
         debug: opts.debug,
       });
+    case 'tacticalLegacy':
+      return new TacticalAI({ profile, actions: new Set(all), legacy: true, debug: opts.debug });
     case 'tacticalSolo':
       return new TacticalAI({ profile, actions: new Set(all), teamOps: false, debug: opts.debug });
     case 'tacticalNoShare':

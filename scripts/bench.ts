@@ -58,6 +58,18 @@ if (suite === 'cross') {
     for (const a of listA)
       for (const b of listB) for (const ann of [true, false]) for (const map of maps) add({ map, compA: a, compB: b, aiA: ai, aiB: 'tactical', annihilation: ann, cumulativeWeightPct: 80 });
 }
+if (suite === 'duel') {
+  // AI同士の比較: 各編成の同編成対決と、編成どうしの交差を --aiA と --aiB で戦わせる。全マップ × 全滅ON/OFF
+  const list = arg('comps', 'balanced,clean_escort,fast_few,sr_camp,heavy_few').split(',');
+  const aiA = arg('aiA', 'tactical') as AiProfileId;
+  const aiB = arg('aiB', 'tacticalLegacy') as AiProfileId;
+  const cross = arg('cross', '1') === '1';
+  for (const a of list)
+    for (const b of list) {
+      if (a !== b && !cross) continue;
+      for (const ann of [true, false]) for (const map of maps) add({ map, compA: a, compB: b, aiA, aiB, annihilation: ann, cumulativeWeightPct: 80 });
+    }
+}
 if (suite === 'ai' || suite === 'all') {
   for (const ai of ['cleanOnly', 'fightOnly', 'turtle', 'nearest'] as AiProfileId[])
     for (const ann of [true, false]) for (const map of maps) add({ map, compA: 'balanced', compB: 'balanced', aiA: 'tactical', aiB: ai, annihilation: ann, cumulativeWeightPct: 80 });
