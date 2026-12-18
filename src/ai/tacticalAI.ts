@@ -62,6 +62,8 @@ export interface UnitDebug {
   path: Vec2[];
   candidates: Candidate[];
   evalTick: number;
+  /** チームの部隊方針(新版のみ) */
+  plan?: string;
 }
 
 export interface AiOptions {
@@ -456,7 +458,8 @@ export class TacticalAI implements TeamController {
     const army = mine.filter((u) => {
       const m = w.metrics.get(u.id)!;
       const r = this.roles.get(u.id);
-      return m.dps > 0 && WEAPONS[u.weapon].kind !== 'drone' && (r === 'hunter' || r === 'assault' || r === 'flanker');
+      // 照準のある武器(SR)は部隊と一緒に前進せず、後方から援護する
+      return m.dps > 0 && WEAPONS[u.weapon].kind !== 'drone' && WEAPONS[u.weapon].aimTime <= 0 && (r === 'hunter' || r === 'assault' || r === 'flanker' || r === 'escort' || r === 'defender');
     });
     const armedEnemies = enemies.filter((e) => (w.metrics.get(e.id)?.dps ?? 0) > 0);
     if (army.length === 0 || enemies.length === 0) {
@@ -500,7 +503,10 @@ export class TacticalAI implements TeamController {
       const ttk = em.hp / Math.max(1, ourDps * 0.7);
       const meanD = members.reduce((s, m) => s + m.d, 0) / members.length;
       const v = (em.value * (1 + (em.armed ? 0 : 0.3))) / (1 + ttk) / (1 + meanD / 350);
-      if (ratio < 0.56) continue;
+      // 必要な戦力比は得点状況で変える: 清掃で勝っているなら有利な時だけ攻め、負けているなら不利でも揃って攻める
+      // (待っていても相手が来ない編成、例えばSR待ちに対して待ち続けると清掃で負ける)
+      const need = w.pWin > 0.55 ? 0.56 : w.pWin > 0.45 ? 0.5 : 0.38;
+      if (ratio < need) continue;
       if (!best || v > best.v) best = { e, ratio, v, members };
     }
     if (!best) {
@@ -513,6 +519,16 @@ export class TacticalAI implements TeamController {
     for (const m of best.members) this.squad.add(m.u.id);
     const ds = best.members.map((m) => m.d).sort((x, y) => x - y);
     this.squadMedian = ds[Math.floor((ds.length - 1) / 2)];
+  }
+
+  /** デバッグ表示用の部隊方針 */
+  planLabel(unitId: string): string | undefined {
+    if (this.opts.legacy) return undefined;
+    const lead = this.world ? `清掃の勝率見込み ${(this.world.pWin * 100).toFixed(0)}%` : '';
+    if (this.posture === 'attack' && this.squadTarget)
+      return `集結攻撃 → ${this.squadTarget}(部隊の戦力比 ${this.squadRatio.toFixed(2)}、${this.squad.size}機${this.squad.has(unitId) ? '・自機参加' : ''})/ ${lead}`;
+    if (this.posture === 'hold') return `迎撃待機(部隊で勝てる敵がいない。自陣・清掃機に迫る敵だけを相手にする)/ ${lead}`;
+    return `敵の武装機が見えない(清掃を優先)/ ${lead}`;
   }
 
   private escortOfValues(): string[] {
@@ -676,7 +692,9 @@ export class TacticalAI implements TeamController {
           // 部隊の目標: 参加機は揃って攻める
           if (this.posture === 'attack' && e.id === this.squadTarget && this.squad.has(u.id)) terms.teamSupport += terms.eliminationValue * 0.5;
           // 部隊で勝てない状況では、自陣や味方に迫っていない武装敵へ自分から仕掛けない(各個撃破を避ける)
-          else if (em.armed && ratio < 0.55 && !this.threatensUs(e, em)) {
+          // (射程で大きく勝る機体は相手の射程外から撃てるので対象外)
+          // 清掃で負けている時は待っても状況が良くならないので、この抑制はしない
+          else if (em.armed && ratio < 0.55 && w.pWin >= 0.5 && me.range <= em.range + 60 && !this.threatensUs(e, em)) {
             const k = this.posture === 'hold' ? 0.35 : 0.6;
             terms.eliminationValue *= k;
             terms.expectedScoreSwing *= k;
@@ -876,6 +894,7 @@ export class TacticalAI implements TeamController {
         path: [],
         candidates: cands.slice(0, 6),
         evalTick: b.tick,
+        plan: this.planLabel(u.id),
       };
     }
   }
@@ -1396,9 +1415,11 @@ export class TacticalAI implements TeamController {
     if (!los || d > pref + 30) return { goal: { x: e.x, y: e.y }, direct: null, speedF: 1 };
     const enemyShorter = em.range + 20 < me.range || WEAPONS[e.weapon].kind === 'melee';
     const reloading = u.weaponState.reloadTimer > 0;
-    if (!this.opts.legacy) {
+    // 照準のある武器(SR)は動くと照準が解け、射線を切ると撃ち直しに前へ出てしまうので、従来どおりの距離取りにする
+    const hideNow = reloading && d < em.range + 60;
+    if (!this.opts.legacy && wd.aimTime <= 0) {
       // 遮蔽を使う位置取り: 装填中は射線を切れる場所へ、射撃中は目標を撃てたまま他の敵から見えにくい場所へ
-      const spot = this.coverSpot(u, e, me, mem, reloading && d < em.range + 60);
+      const spot = this.coverSpot(u, e, me, mem, hideNow);
       if (spot) return { goal: null, direct: { x: spot.x - u.x, y: spot.y - u.y }, speedF: 1 };
     }
     if ((d < pref - 35 && enemyShorter) || (reloading && d < em.range + 40)) {

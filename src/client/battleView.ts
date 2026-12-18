@@ -221,6 +221,7 @@ export function renderBattle(root: HTMLElement, session: Session, onFinished: ()
         parts.push(
           h('div', {}, `役割: ${ROLE_JP[d.role] ?? d.role} / 行動: ${d.action}`),
           h('div', { class: 'muted' }, `理由: ${d.reason}`),
+          d.plan ? h('div', { class: 'muted' }, `チーム方針: ${d.plan}`) : null,
           h('div', { class: 'muted' }, `評価 tick ${d.evalTick}`),
           h('div', { class: 'cand' },
             '候補(効用 = 得点変動+撃破+生存+支援+地形-危険-移動-機会-切替)\n' +
